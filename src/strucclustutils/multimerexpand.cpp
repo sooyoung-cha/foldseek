@@ -7,6 +7,7 @@
 #include <map>
 #include <vector>
 #include <algorithm>
+#include <climits>
 #ifdef OPENMP
 #include <omp.h>
 #endif
@@ -46,14 +47,23 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
                                   complexIdToChainKeysMap, qComplexIndices);
 
     // complex -> the centre of the cluster it was put in, by the previous round
-    std::map<unsigned int, unsigned int> centreOf;
+    const unsigned int NO_CENTRE = UINT_MAX;
+    std::vector<unsigned int> centreOf;
+    size_t centreCount = 0;
     for (size_t id = 0; id < cluDbr.getSize(); id++) {
         const unsigned int centre = cluDbr.getDbKey(id);
         char *data = cluDbr.getData(id, 0);
         while (*data != '\0') {
             char keyBuffer[255 + 1];
             Util::parseKey(data, keyBuffer);
-            centreOf[(unsigned int) strtoul(keyBuffer, NULL, 10)] = centre;
+            const unsigned int complexId = (unsigned int) strtoul(keyBuffer, NULL, 10);
+            if (complexId >= centreOf.size()) {
+                centreOf.resize(complexId + 1, NO_CENTRE);
+            }
+            if (centreOf[complexId] == NO_CENTRE) {
+                centreCount++;
+            }
+            centreOf[complexId] = centre;
             data = Util::skipLine(data);
         }
     }
@@ -62,7 +72,7 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
     Debug(Debug::INFO) << (mode == EXPAND_BETWEEN_CENTRES
                            ? "Expanding between cluster centres"
                            : "Expanding every multimer to its neighbours' cluster centres")
-                       << ", " << centreOf.size() << " multimers clustered\n";
+                       << ", " << centreCount << " multimers clustered\n";
 
     Debug::Progress progress(qComplexIndices.size());
 #pragma omp parallel
@@ -71,7 +81,7 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
 #ifdef OPENMP
         thread_idx = static_cast<unsigned int>(omp_get_thread_num());
 #endif
-        std::map<unsigned int, int> targetCentreScore;
+        std::vector<std::pair<unsigned int, int> > candidates;
         std::vector<unsigned int> alreadyDoneCx;
         std::vector<std::pair<int, unsigned int> > ranked;
         resultToWrite_t result;
@@ -79,8 +89,8 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
         for (size_t qCompIdx = 0; qCompIdx < qComplexIndices.size(); qCompIdx++) {
             const unsigned int qComplexId = qComplexIndices[qCompIdx];
             const std::vector<unsigned int> &qChainKeys = complexIdToChainKeysMap.at(qComplexId);
-            std::map<unsigned int, unsigned int>::const_iterator qc = centreOf.find(qComplexId);
-            const bool qIsCentre = (qc != centreOf.end() && qc->second == qComplexId);
+            const unsigned int qCentreOf = (qComplexId < centreOf.size()) ? centreOf[qComplexId] : NO_CENTRE;
+            const bool qIsCentre = (qCentreOf == qComplexId);
             if (mode == EXPAND_BETWEEN_CENTRES && qIsCentre == false) {
                 for (size_t i = 0; i < qChainKeys.size(); i++) {
                     resultWriter.writeData("", 0, qChainKeys[i], thread_idx);
@@ -88,9 +98,9 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
                 progress.updateProgress();
                 continue;
             }
-            const unsigned int qCentre = (qc == centreOf.end()) ? qComplexId : qc->second;
+            const unsigned int qCentre = (qCentreOf == NO_CENTRE) ? qComplexId : qCentreOf;
 
-            targetCentreScore.clear();
+            candidates.clear();
             for (size_t i = 0; i < qChainKeys.size(); i++) {
                 const unsigned int qId = alnDbr.getId(qChainKeys[i]);
                 if (qId == NOT_AVAILABLE_CHAIN_KEY) {
@@ -106,12 +116,11 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
                         data = Util::skipLine(data);
                         continue;
                     }
-                    std::map<unsigned int, unsigned int>::const_iterator tc = centreOf.find(cIt->second);
-                    if (tc == centreOf.end()) {
+                    const unsigned int tCentre = (cIt->second < centreOf.size()) ? centreOf[cIt->second] : NO_CENTRE;
+                    if (tCentre == NO_CENTRE) {
                         data = Util::skipLine(data);
                         continue;
                     }
-                    const unsigned int tCentre = tc->second;
                     if (tCentre == qCentre || tCentre == qComplexId) {
                         data = Util::skipLine(data);
                         continue;
@@ -126,20 +135,21 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
                         p++;
                     }
                     const int score = (*p == '\t') ? (int) strtol(p + 1, NULL, 10) : 0;
-                    std::map<unsigned int, int>::iterator f = targetCentreScore.find(tCentre);
-                    if (f == targetCentreScore.end()) {
-                        targetCentreScore[tCentre] = score;
-                    } else if (score > f->second) {
-                        f->second = score;
-                    }
+                    candidates.emplace_back(tCentre, score);
                     data = Util::skipLine(data);
                 }
             }
 
+            std::sort(candidates.begin(), candidates.end(),
+                      [](const std::pair<unsigned int, int> &a, const std::pair<unsigned int, int> &b) {
+                          return a.first < b.first || (a.first == b.first && a.second > b.second);
+                      });
             ranked.clear();
-            for (std::map<unsigned int, int>::const_iterator it = targetCentreScore.begin();
-                 it != targetCentreScore.end(); ++it) {
-                ranked.emplace_back(-it->second, it->first);
+            for (size_t c = 0; c < candidates.size(); c++) {
+                if (c > 0 && candidates[c].first == candidates[c - 1].first) {
+                    continue;
+                }
+                ranked.emplace_back(-candidates[c].second, candidates[c].first);
             }
             if (topK > 0 && ranked.size() > topK) {
                 std::partial_sort(ranked.begin(), ranked.begin() + topK, ranked.end());

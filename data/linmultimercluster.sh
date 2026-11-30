@@ -75,7 +75,7 @@ fi
 if notExists "${TMP_PATH}/multimer_pref_0.dbtype"; then
     # shellcheck disable=SC2086
     "$MMSEQS" multimerprefilter "${INPUT}" "${INPUT}" "${TMP_PATH}/pref" "${TMP_PATH}/multimer_pref_0" \
-        ${MULTIMERPREFILTER_PAR} \
+        "${TMP_PATH}/nbr_0" ${MULTIMERPREFILTER_PAR} \
         || fail "multimerprefilter died"
 fi
 
@@ -155,7 +155,7 @@ if [ "$PREFMODE" != "EXHAUSTIVE" ]; then
     if notExists "${TMP_PATH}/multimer_pref_1.dbtype"; then
         # shellcheck disable=SC2086
         "$MMSEQS" multimerprefilter "${INPUT}" "${INPUT}" "${TMP_PATH}/pref2" \
-            "${TMP_PATH}/multimer_pref_1" ${MULTIMERPREFILTER_PAR2} \
+            "${TMP_PATH}/multimer_pref_1" "${TMP_PATH}/nbr_1" ${MULTIMERPREFILTER_PAR2} \
             || fail "multimerprefilter died"
     fi
     round 1
@@ -163,38 +163,13 @@ if [ "$PREFMODE" != "EXHAUSTIVE" ]; then
 fi
 
 if notExists "${TMP_PATH}/nbr.dbtype"; then
-    if exists "${TMP_PATH}/cgroups.dbtype"; then
-        if notExists "${TMP_PATH}/nbr_0.dbtype"; then
-            # shellcheck disable=SC2086
-            "$MMSEQS" multimerneighbors "${INPUT}" "${INPUT}" "${TMP_PATH}/pref" "${TMP_PATH}/nbr_0" \
-                ${MULTIMERNEIGHBORS_PAR} || fail "multimerneighbors died"
-        fi
-        if exists "${TMP_PATH}/pref2.dbtype"; then
-            if notExists "${TMP_PATH}/nbr_1.dbtype"; then
-                # shellcheck disable=SC2086
-                "$MMSEQS" multimerneighbors "${INPUT}" "${INPUT}" "${TMP_PATH}/pref2" "${TMP_PATH}/nbr_1" \
-                    ${MULTIMERNEIGHBORS_PAR2} || fail "multimerneighbors died"
-            fi
-            # shellcheck disable=SC2086
-            "$MMSEQS" mergedbs "${INPUT}_ss" "${TMP_PATH}/nbr" "${TMP_PATH}/nbr_0" \
-                "${TMP_PATH}/nbr_1" ${VERBOSITY_PAR} || fail "mergedbs died"
-        else
-            # shellcheck disable=SC2086
-            "$MMSEQS" mvdb "${TMP_PATH}/nbr_0" "${TMP_PATH}/nbr" ${VERBOSITY_PAR}
-        fi
-    else
-        NBR_IN="${TMP_PATH}/pref"
-        if exists "${TMP_PATH}/pref2.dbtype"; then
-            if notExists "${TMP_PATH}/pref_all.dbtype"; then
-                # shellcheck disable=SC2086
-                "$MMSEQS" mergedbs "${INPUT}_ss" "${TMP_PATH}/pref_all" "${TMP_PATH}/pref" \
-                    "${TMP_PATH}/pref2" ${VERBOSITY_PAR} || fail "mergedbs died"
-            fi
-            NBR_IN="${TMP_PATH}/pref_all"
-        fi
+    if exists "${TMP_PATH}/nbr_1.dbtype"; then
         # shellcheck disable=SC2086
-        "$MMSEQS" multimerneighbors "${INPUT}" "${INPUT}" "${NBR_IN}" "${TMP_PATH}/nbr" \
-            ${MULTIMERNEIGHBORS_PAR} || fail "multimerneighbors died"
+        "$MMSEQS" mergedbs "${INPUT}_ss" "${TMP_PATH}/nbr" "${TMP_PATH}/nbr_0" \
+            "${TMP_PATH}/nbr_1" ${VERBOSITY_PAR} || fail "mergedbs died"
+    else
+        # shellcheck disable=SC2086
+        "$MMSEQS" mvdb "${TMP_PATH}/nbr_0" "${TMP_PATH}/nbr" ${VERBOSITY_PAR}
     fi
 fi
 
@@ -238,16 +213,16 @@ if [ -n "${REMOVE_TMP}" ]; then
     # shellcheck disable=SC2086
     "$MMSEQS" rmdb "${TMP_PATH}/nbr" ${VERBOSITY_PAR}
     # shellcheck disable=SC2086
+    "$MMSEQS" rmdb "${TMP_PATH}/nbr_0" ${VERBOSITY_PAR}
+    # shellcheck disable=SC2086
+    "$MMSEQS" rmdb "${TMP_PATH}/nbr_1" ${VERBOSITY_PAR}
+    # shellcheck disable=SC2086
     "$MMSEQS" rmdb "${TMP_PATH}/pref" ${VERBOSITY_PAR}
     if exists "${TMP_PATH}/cgroups.dbtype"; then
         # shellcheck disable=SC2086
         "$MMSEQS" rmdb "${TMP_PATH}/cgroups" ${VERBOSITY_PAR}
         # shellcheck disable=SC2086
         "$MMSEQS" rmdb "${TMP_PATH}/grp_ss" ${VERBOSITY_PAR}
-        # shellcheck disable=SC2086
-        "$MMSEQS" rmdb "${TMP_PATH}/nbr_0" ${VERBOSITY_PAR}
-        # shellcheck disable=SC2086
-        "$MMSEQS" rmdb "${TMP_PATH}/nbr_1" ${VERBOSITY_PAR}
         rm -f -- "${TMP_PATH}/cgroup_rep.keys"
         rm -rf -- "${TMP_PATH}/cgroups_tmp"
     fi
@@ -256,8 +231,6 @@ if [ -n "${REMOVE_TMP}" ]; then
         "$MMSEQS" rmdb "${TMP_PATH}/pref2" ${VERBOSITY_PAR}
         # shellcheck disable=SC2086
         "$MMSEQS" rmdb "${TMP_PATH}/rep_ss" ${VERBOSITY_PAR}
-        # shellcheck disable=SC2086
-        "$MMSEQS" rmdb "${TMP_PATH}/pref_all" ${VERBOSITY_PAR}
         rm -f -- "${TMP_PATH}/rep_mult.keys" "${TMP_PATH}/rep_chain.keys"
     fi
     rm -f -- "${TMP_PATH}/linmultimercluster.sh"

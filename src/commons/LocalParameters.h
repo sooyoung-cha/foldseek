@@ -154,7 +154,6 @@ public:
     std::vector<MMseqsParameter *> expandmultimer;
     std::vector<MMseqsParameter *> multimerprefilter;
     std::vector<MMseqsParameter *> multimerexpand;
-    std::vector<MMseqsParameter *> multimerneighbors;
     std::vector<MMseqsParameter *> linmultimerclusterworkflow;
     std::vector<MMseqsParameter *> easylinmultimerclusterworkflow;
     std::vector<MMseqsParameter *> convert2pdb;

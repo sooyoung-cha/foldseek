@@ -156,6 +156,9 @@ int multimerprefilter(int argc, const char **argv, const Command &command) {
     }
     DBWriter resultWriter(par.db4.c_str(), par.db4Index.c_str(), static_cast<unsigned int>(par.threads), par.compressed, dbType);
     resultWriter.open();
+    DBWriter nbrWriter(par.db5.c_str(), par.db5Index.c_str(), static_cast<unsigned int>(par.threads), par.compressed,
+                       Parameters::DBTYPE_PREFILTER_RES);
+    nbrWriter.open();
 
     const bool touch = par.preloadMode != Parameters::PRELOAD_MODE_MMAP;
     IndexReader tDbr(
@@ -188,6 +191,7 @@ int multimerprefilter(int argc, const char **argv, const Command &command) {
 
     const int minScore = par.multimerPrefilterMinScore;
     const size_t topK = (size_t) par.multimerPrefilterTopk;
+    const size_t nbrCap = (size_t) par.maxResListLen;
     // min(qTM, tTM) >= chainTmThr is impossible below this length ratio
     const float minLenRatio = par.filtChainTmThr;
     if (minScore > 0) {
@@ -209,6 +213,8 @@ int multimerprefilter(int argc, const char **argv, const Command &command) {
         thread_idx = static_cast<unsigned int>(omp_get_thread_num());
 #endif
         resultToWrite_t result;
+        resultToWrite_t nbrResult;
+        std::vector<std::pair<int, unsigned int> > nbrRanked;
         // target complex -> hit chain pairs, as indices into the two chain lists
         // (query chain, target chain, hit score)
         std::map<unsigned int, std::vector<ChainHit> > dbComplexToHits;
@@ -257,15 +263,13 @@ int multimerprefilter(int argc, const char **argv, const Command &command) {
                         }
                         if (dbChainIdx < dbChainKeys.size()) {
                             int score = 0;
-                            if (minScore > 0 || topK > 0) {
-                                // second column of a prefilter or alignment record
-                                const char *p = data;
-                                while (*p != '\t' && *p != '\n' && *p != '\0') {
-                                    p++;
-                                }
-                                if (*p == '\t') {
-                                    score = (int) strtol(p + 1, NULL, 10);
-                                }
+                            // second column of a prefilter or alignment record
+                            const char *p = data;
+                            while (*p != '\t' && *p != '\n' && *p != '\0') {
+                                p++;
+                            }
+                            if (*p == '\t') {
+                                score = (int) strtol(p + 1, NULL, 10);
                             }
                             ChainHit hit = { qChainIdx, dbChainIdx, score };
                             dbComplexToHits[dbComplexId].push_back(hit);
@@ -273,6 +277,34 @@ int multimerprefilter(int argc, const char **argv, const Command &command) {
                     }
                     data = Util::skipLine(data);
                 }
+            }
+
+            nbrRanked.clear();
+            for (std::map<unsigned int, std::vector<ChainHit> >::const_iterator it = dbComplexToHits.begin();
+                 it != dbComplexToHits.end(); ++it) {
+                if (it->first == qComplexId) {
+                    continue;
+                }
+                int best = it->second[0].score;
+                for (size_t h = 1; h < it->second.size(); h++) {
+                    best = std::max(best, it->second[h].score);
+                }
+                nbrRanked.emplace_back(-best, it->first);
+            }
+            if (nbrCap > 0 && nbrRanked.size() > nbrCap) {
+                std::partial_sort(nbrRanked.begin(), nbrRanked.begin() + nbrCap, nbrRanked.end());
+                nbrRanked.resize(nbrCap);
+            }
+            std::sort(nbrRanked.begin(), nbrRanked.end());
+            nbrResult.clear();
+            for (size_t r = 0; r < nbrRanked.size(); r++) {
+                nbrResult.append(SSTR(dbComplexIdToChainKeysMap.at(nbrRanked[r].second)[0]));
+                nbrResult.push_back('\t');
+                nbrResult.append(SSTR(-nbrRanked[r].first));
+                nbrResult.append("\t0\n");
+            }
+            for (size_t qChainIdx = 0; qChainIdx < qChainNum; qChainIdx++) {
+                nbrWriter.writeData(nbrResult.c_str(), nbrResult.length(), qChainKeys[qChainIdx], thread_idx);
             }
 
             candidateChainKeys.assign(qChainNum, std::vector<unsigned int>());
@@ -420,5 +452,6 @@ int multimerprefilter(int argc, const char **argv, const Command &command) {
 
     alnDbr.close();
     resultWriter.close(false);
+    nbrWriter.close(false);
     return EXIT_SUCCESS;
 }

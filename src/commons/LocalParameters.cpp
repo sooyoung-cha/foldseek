@@ -302,11 +302,7 @@ LocalParameters::LocalParameters() :
     multimerprefilter.push_back(&PARAM_MULTIMER_PREFILTER_MODE);
     multimerprefilter.push_back(&PARAM_MULTIMER_PREFILTER_TOPK);
     multimerprefilter.push_back(&PARAM_CHAIN_GROUPS);
-    multimerneighbors.push_back(&PARAM_CHAIN_GROUPS);
-    multimerneighbors.push_back(&PARAM_MAX_SEQS);
-    multimerneighbors.push_back(&PARAM_THREADS);
-    multimerneighbors.push_back(&PARAM_COMPRESSED);
-    multimerneighbors.push_back(&PARAM_V);
+    multimerprefilter.push_back(&PARAM_MAX_SEQS);
     multimerexpand.push_back(&PARAM_MULTIMER_EXPAND_TOPK);
     multimerexpand.push_back(&PARAM_MULTIMER_EXPAND_MODE);
     multimerexpand.push_back(&PARAM_THREADS);

@@ -33,6 +33,7 @@ void mustsetLinMultimerCluster(LocalParameters *p) {
     p->PARAM_MAX_SEQS.wasSet = true;
     p->PARAM_CLUSTER_SET_MODE.wasSet = true;
     p->PARAM_REMOVE_TMP_FILES.wasSet = true;
+    p->PARAM_MULTIMER_TM_THRESHOLD.wasSet = true;
     p->PARAM_CHAIN_TM_THRESHOLD.wasSet = true;
     p->PARAM_INTERFACE_LDDT_THRESHOLD.wasSet = true;
 }
@@ -124,8 +125,10 @@ int linmultimercluster(int argc, const char **argv, const Command &command) {
         float origSeqId = par.seqIdThr, origCov = par.covThr;
         int origCovMode = par.covMode, origSetMode = par.clusteringSetMode;
         int origSpaced = par.spacedKmer;
+        int origClustMode = par.clusteringMode;
         double origE = par.evalThr;
         par.clusteringSetMode = 0;
+        par.clusteringMode = Parameters::SET_COVER;
         par.evalThr = 0.001;
         par.spacedKmer = 0;
         par.seqIdThr = par.groupMinSeqId;
@@ -139,6 +142,7 @@ int linmultimercluster(int argc, const char **argv, const Command &command) {
         par.seqIdThr = origSeqId; par.covThr = origCov; par.covMode = origCovMode;
         par.clusteringSetMode = origSetMode; par.evalThr = origE;
         par.spacedKmer = origSpaced;
+        par.clusteringMode = origClustMode;
     }
     cmd.addVariable("RUNNER", par.runner.c_str());
 
@@ -156,18 +160,12 @@ int linmultimercluster(int argc, const char **argv, const Command &command) {
     cmd.addVariable("MULTIMEREXPAND_PAR1", par.createParameterString(par.multimerexpand).c_str());
     par.multimerExpandMode = origMode;
 
-    par.multimerExpandMode = 0;
-    cmd.addVariable("MULTIMERNEIGHBORS_PAR2", par.createParameterString(par.multimerneighbors).c_str());
-    par.multimerExpandMode = origMode;
     cmd.addVariable("MULTIMERPREFILTER_PAR2", par.createParameterString(par.multimerprefilter).c_str());
 
     if (par.groupPrefilter == 1) {
         par.chainGroups = tmpDir + "/cgroups";
         par.PARAM_CHAIN_GROUPS.wasSet = true;
     }
-    par.multimerExpandMode = 0;
-    cmd.addVariable("MULTIMERNEIGHBORS_PAR", par.createParameterString(par.multimerneighbors).c_str());
-    par.multimerExpandMode = origMode;
     cmd.addVariable("MULTIMERPREFILTER_PAR", par.createParameterString(par.multimerprefilter).c_str());
 
     double origEvalThr = par.evalThr;

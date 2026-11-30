@@ -603,24 +603,14 @@ std::vector<Command> foldseekCommands = {
                 "Re-prefilter multimers, keeping only chain pairs that can be matched one to one",
                 NULL,
                 "Sooyoung Cha <ellen2g77@gmail.com>",
-                "<i:queryDB> <i:targetDB> <i:alignmentDB> <o:prefilterDB>",
+                "<i:queryDB> <i:targetDB> <i:alignmentDB> <o:prefilterDB> <o:neighbourDB>",
                 CITATION_FOLDSEEK_INTERFACE, {
                                         {"queryDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::sequenceDb },
                                         {"targetDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::sequenceDb },
                                         {"alignmentDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::resultDb },
-                                        {"prefilterDB", DbType::ACCESS_MODE_OUTPUT, DbType::NEED_DATA, &FoldSeekDbValidator::prefilterDb }
+                                        {"prefilterDB", DbType::ACCESS_MODE_OUTPUT, DbType::NEED_DATA, &FoldSeekDbValidator::prefilterDb },
+                                        {"neighbourDB", DbType::ACCESS_MODE_OUTPUT, DbType::NEED_DATA, &DbValidator::prefilterDb }
                                 }
-        },
-        {"multimerneighbors", multimerneighbors, &localPar.multimerneighbors, COMMAND_PREFILTER,
-                "Fold the chain prefilter to multimer level, so the expansion rounds read it cheaply",
-                NULL,
-                "Sooyoung Cha <ellen2g77@gmail.com>",
-                "<i:queryDB> <i:targetDB> <i:prefilterDB> <o:prefilterDB>",
-                CITATION_FOLDSEEK_INTERFACE, {
-                                        {"queryDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::sequenceDb },
-                                        {"targetDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::sequenceDb },
-                                        {"prefilterDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::resultDb },
-                                        {"prefilterDB", DbType::ACCESS_MODE_OUTPUT, DbType::NEED_DATA, &DbValidator::prefilterDb }}
         },
         {"multimerexpand", multimerexpand, &localPar.multimerexpand, COMMAND_PREFILTER,
                 "Expansion round of the linear multimer clustering: candidates against cluster centres",
