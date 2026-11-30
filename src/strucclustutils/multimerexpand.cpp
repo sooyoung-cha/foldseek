@@ -12,27 +12,6 @@
 #endif
 
 // The expansion round of the linear clustering workflow.
-//
-// multimerprefilter with --multimer-prefilter-topk hands a constant number of neighbours
-// per multimer to the alignment, which keeps the stage linear but caps how large a cluster
-// can grow: set-cover can only absorb what the centre is joined to, and in a top-k graph
-// no node has enough edges to head a cluster of a thousand members. Measured on 57,448
-// CATH sampled dimers the largest cluster fell from 788 to 184 at k=50.
-//
-// This module wins that back without going back to all against all. Given the clustering
-// of the previous round it emits, for every multimer, the centres of the clusters its own
-// candidates ended up in. Those are the far members of a big cluster meeting its centre
-// directly, and there is a constant number of them per multimer, so the round is linear
-// too. Repeating it took the largest cluster from 184 to 1,006 and the co-clustered pairs
-// to 95% of what multimercluster finds, for 11.9 extra alignments per multimer.
-//
-// --multimer-expand-mode 1 is the same idea one level up: every centre against the other
-// centres it can see directly. Widening it to look through the neighbourhoods of all of
-// its members was tried and reverted: it doubled the run, 1,539 s to 3,233 s, and left
-// rep-rep where it was, 3.31% to 3.35%. The representatives that stay apart are not a
-// candidate problem. 91% of them were aligned and scored already, and their chain TM sits
-// on the threshold, median 0.711, so a hundredth either way decides them.
-
 static const int EXPAND_TO_CENTRES = 0;
 static const int EXPAND_BETWEEN_CENTRES = 1;
 
@@ -47,8 +26,6 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
                                   DBReader<unsigned int>::USE_INDEX|DBReader<unsigned int>::USE_DATA);
     cluDbr.open(DBReader<unsigned int>::LINEAR_ACCCESS);
 
-    // what the earlier rounds already handed to the alignment, so a pair is never
-    // aligned or scored twice and clust never sees the same edge more than once
     DBReader<unsigned int> doneDbr(par.db5.c_str(), par.db5Index.c_str(), par.threads,
                                    DBReader<unsigned int>::USE_INDEX|DBReader<unsigned int>::USE_DATA);
     doneDbr.open(DBReader<unsigned int>::LINEAR_ACCCESS);

@@ -24,9 +24,6 @@ int easylinmultimercluster(int argc, const char **argv, const Command &command) 
     par.PARAM_THREADS.removeCategory(MMseqsParameter::COMMAND_EXPERT);
     par.PARAM_V.removeCategory(MMseqsParameter::COMMAND_EXPERT);
 
-    // linmultimercluster sets its own defaults and only what the caller set is forwarded,
-    // so this changes nothing here; it is set so --help shows the -s the first chain
-    // prefilter will actually run at.
     par.round0Sensitivity = 4.0;
     par.groupPrefilter = 1;
 

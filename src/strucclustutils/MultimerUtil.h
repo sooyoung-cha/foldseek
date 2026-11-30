@@ -28,26 +28,10 @@ typedef std::map<unsigned int, chainName_t> chainKeyToChainName_t;
 typedef std::pair<unsigned int, unsigned int> chainToResidue;
 typedef std::map<std::pair<unsigned int, unsigned int>, std::string> alignmentLinesMap_t;
 
-// Chain groups, so the chain prefilter only has to run over one chain per group.
-//
-// Near identical chains have near identical hit lists, and computing each of them is the
-// quadratic stage of the workflow. linclust groups them, the prefilter runs over the group
-// representatives alone, and the hits are handed down here instead of being materialised:
-// at 10 M multimers the expanded list would be tens of billions of records.
-//
-// Two redirections, which is all a consumer of the chain prefilter needs:
-//   repOf(chainKey)    which record to read for a chain
-//   membersOf(repKey)  which chains a hit against a representative stands for
-//
-// This only decides which pairs are looked at. The alignment and scoremultimer still run
-// on the real chains, so a group that is not quite uniform cannot produce a wrong merge,
-// only a candidate that is then rejected.
 class ChainGroups {
 public:
     ChainGroups() : loaded(false) {}
 
-    // cluDb is a DBTYPE_CLUSTER_RES over the chain keys: one record per group, keyed by
-    // the representative, holding the member keys.
     void load(const std::string &cluDb, int threads) {
         if (cluDb.empty()) {
             return;
@@ -74,7 +58,6 @@ public:
 
     bool enabled() const { return loaded; }
 
-    // the record to read for this chain; itself when the groups are off or it is unknown
     unsigned int repOf(unsigned int chainKey) const {
         if (loaded == false) {
             return chainKey;
@@ -83,9 +66,6 @@ public:
         return (it == chainToRep.end()) ? chainKey : it->second;
     }
 
-    // the chains a hit against repKey stands for, or NULL when repKey stands only for
-    // itself. A pointer rather than a reference to a fallback member, because every
-    // consumer of this reads it from all threads at once.
     const std::vector<unsigned int> *membersOf(unsigned int repKey) const {
         if (loaded == false) {
             return NULL;

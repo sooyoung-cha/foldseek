@@ -87,7 +87,7 @@ std::vector<Command> foldseekCommands = {
                 "foldseek filterdimerdb dimerdb contactDimerdb\n",
                 "Sooyoung Cha <ellen2g77@gmail.com>",
                 "<i:DB> <o:DB>",
-                CITATION_FOLDSEEK, {{"DB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::allDb },
+                CITATION_FOLDSEEK | CITATION_FOLDSEEK_INTERFACE, {{"DB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::allDb },
                                           {"DB", DbType::ACCESS_MODE_OUTPUT, DbType::NEED_DATA, &DbValidator::allDb }}},                           
         {"easy-search",          easystructuresearch,           &localPar.easystructuresearchworkflow,   COMMAND_EASY,
                 "Structual search",
@@ -388,7 +388,7 @@ std::vector<Command> foldseekCommands = {
                 "#        -c 0.6    +    +    +\n\n",
                 "Seongeun  Kim <seamustard52@gmail.com> & Sooyoung Cha <ellen2g77@gmail.com>",
                 "<i:sequenceDB> <o:clusterDB> <tmpDir>",
-                CITATION_FOLDSEEK_MULTIMER, {
+                CITATION_FOLDSEEK_MULTIMER | CITATION_FOLDSEEK_INTERFACE, {
                                         {"sequenceDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::sequenceDb},
                                         {"clusterDB", DbType::ACCESS_MODE_OUTPUT, DbType::NEED_DATA, &FoldSeekDbValidator::clusterDb },
                                         {"tmpDir", DbType::ACCESS_MODE_OUTPUT, DbType::NEED_DATA, &DbValidator::directory }
@@ -403,7 +403,7 @@ std::vector<Command> foldseekCommands = {
                 "#that bound would otherwise split.\n\n",
                 "Sooyoung Cha <ellen2g77@gmail.com>",
                 "<i:sequenceDB> <o:clusterDB> <tmpDir>",
-                CITATION_FOLDSEEK_MULTIMER, {
+                CITATION_FOLDSEEK_INTERFACE, {
                                         {"sequenceDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::sequenceDb},
                                         {"clusterDB", DbType::ACCESS_MODE_OUTPUT, DbType::NEED_DATA, &FoldSeekDbValidator::clusterDb },
                                         {"tmpDir", DbType::ACCESS_MODE_OUTPUT, DbType::NEED_DATA, &DbValidator::directory }
@@ -425,7 +425,7 @@ std::vector<Command> foldseekCommands = {
                 "#        -c 0.6    +    +    +\n\n",
                 "Seongeun  Kim <seamustard52@gmail.com> & Sooyoung Cha <ellen2g77@gmail.com>",
                 "<i:PDB|mmCIF[.gz]> ... <i:PDB|mmCIF[.gz]> <o:clusterPrefix> <tmpDir>",
-                CITATION_FOLDSEEK_MULTIMER, {
+                CITATION_FOLDSEEK_MULTIMER | CITATION_FOLDSEEK_INTERFACE, {
                                         {"PDB|mmCIF[.gz|.bz2]", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA|DbType::VARIADIC, &FoldSeekDbValidator::flatfileStdinAndFolder},
                                         {"clusterPrefix", DbType::ACCESS_MODE_OUTPUT, DbType::NEED_DATA, &DbValidator::flatfile},
                                         {"tmpDir", DbType::ACCESS_MODE_OUTPUT, DbType::NEED_DATA, &DbValidator::directory }
@@ -450,7 +450,7 @@ std::vector<Command> foldseekCommands = {
                 "#        -c 0.6    +    +    +\n\n",
                 "Sooyoung Cha <ellen2g77@gmail.com>",
                 "<i:PDB|mmCIF[.gz]> ... <i:PDB|mmCIF[.gz]> <o:clusterPrefix> <tmpDir>",
-                CITATION_FOLDSEEK_MULTIMER, {
+                CITATION_FOLDSEEK_INTERFACE, {
                                         {"PDB|mmCIF[.gz|.bz2]", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA|DbType::VARIADIC, &FoldSeekDbValidator::flatfileStdinAndFolder},
                                         {"clusterPrefix", DbType::ACCESS_MODE_OUTPUT, DbType::NEED_DATA, &DbValidator::flatfile},
                                         {"tmpDir", DbType::ACCESS_MODE_OUTPUT, DbType::NEED_DATA, &DbValidator::directory }
@@ -604,7 +604,7 @@ std::vector<Command> foldseekCommands = {
                 NULL,
                 "Sooyoung Cha <ellen2g77@gmail.com>",
                 "<i:queryDB> <i:targetDB> <i:alignmentDB> <o:prefilterDB>",
-                CITATION_FOLDSEEK_MULTIMER, {
+                CITATION_FOLDSEEK_INTERFACE, {
                                         {"queryDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::sequenceDb },
                                         {"targetDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::sequenceDb },
                                         {"alignmentDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::resultDb },
@@ -616,7 +616,7 @@ std::vector<Command> foldseekCommands = {
                 NULL,
                 "Sooyoung Cha <ellen2g77@gmail.com>",
                 "<i:queryDB> <i:targetDB> <i:prefilterDB> <o:prefilterDB>",
-                CITATION_FOLDSEEK_MULTIMER, {
+                CITATION_FOLDSEEK_INTERFACE, {
                                         {"queryDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::sequenceDb },
                                         {"targetDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::sequenceDb },
                                         {"prefilterDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::resultDb },
@@ -627,7 +627,7 @@ std::vector<Command> foldseekCommands = {
                 NULL,
                 "Sooyoung Cha <ellen2g77@gmail.com>",
                 "<i:queryDB> <i:targetDB> <i:prefilterDB> <i:clusterDB> <i:doneDB> <o:prefilterDB>",
-                CITATION_FOLDSEEK_MULTIMER, {
+                CITATION_FOLDSEEK_INTERFACE, {
                                         {"queryDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::sequenceDb },
                                         {"targetDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::sequenceDb },
                                         {"prefilterDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::resultDb },

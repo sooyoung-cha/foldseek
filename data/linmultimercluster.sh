@@ -30,22 +30,14 @@ fake_pref() {
     QDB="$1"
     TDB="$2"
     RES="$3"
-    # create link to data file which contains a list of all targets that should be aligned
     ln -s "$(abspath "${TDB}.index")" "${RES}"
-    # create new index repeatedly pointing to same entry
     INDEX_SIZE="$(wc -c < "${TDB}.index")"
     awk -v size="$INDEX_SIZE" '{ print $1"\t0\t"size; }' "${QDB}.index" > "${RES}.index"
     # create dbtype (7)
     awk 'BEGIN { printf("%c%c%c%c",7,0,0,0); exit; }' > "${RES}.dbtype"
 }
 
-# Chain groups, so the quadratic stage below only has to run over one chain per group.
-#
-# Near identical chains have near identical hit lists. linclust finds them for a linear
-# cost, the prefilter runs over the representatives alone, and multimerprefilter and
-# multimerneighbors read a member's hits off its representative and a hit on a
-# representative as a hit on its whole group. The expanded list is never written: at
-# 10M multimers it would be tens of billions of records.
+# Near identical chains have near identical hit lists
 PREF_IN="${INPUT}_ss"
 PREF_TARGET="${INPUT}_ss${INDEXEXT}"
 if [ -n "${GROUP_PREFILTER}" ] && [ "$PREFMODE" != "EXHAUSTIVE" ]; then
@@ -65,9 +57,6 @@ if [ -n "${GROUP_PREFILTER}" ] && [ "$PREFMODE" != "EXHAUSTIVE" ]; then
     PREF_TARGET="${TMP_PATH}/grp_ss"
 fi
 
-# Chain level prefilter. Its hits are a superset of what an alignment would keep,
-# which is all the candidate filter below needs, so the chain alignment the regular
-# multimer workflow runs here is skipped entirely.
 if notExists "${TMP_PATH}/pref.dbtype"; then
     if [ "$PREFMODE" = "EXHAUSTIVE" ]; then
         fake_pref "${INPUT}_ss" "${INPUT}_ss" "${TMP_PATH}/pref"
@@ -82,13 +71,7 @@ if notExists "${TMP_PATH}/pref.dbtype"; then
     fi
 fi
 
-# Candidate multimer pairs, a constant number per multimer.
-#
-# Keeping every multimer pair within the threshold is quadratic: the number of multimers
-# that close to a given one grows with the database (neighbours per multimer measured at
-# 25.6, 59.7, 121.6 and 247.0 for 5.7k, 14.4k, 28.7k and 57.4k dimers). So the first round
-# keeps only the best scoring --multimer-prefilter-topk candidates of each multimer, which
-# fixes the work per multimer, and the expansion rounds below win back what that drops.
+# Candidate multimer pairs, a constant number per multimer.--multimer-prefilter-topk
 if notExists "${TMP_PATH}/multimer_pref_0.dbtype"; then
     # shellcheck disable=SC2086
     "$MMSEQS" multimerprefilter "${INPUT}" "${INPUT}" "${TMP_PATH}/pref" "${TMP_PATH}/multimer_pref_0" \
@@ -147,17 +130,7 @@ fi
 R=0
 
 # Second prefilter, over the representatives of round 0 only.
-#
-# Round 0 is allowed to be cheap and therefore lossy. What it loses is not lost quietly:
-# a multimer whose true neighbour was never proposed joined no cluster and came out of
-# clust as its own representative. So the representatives are exactly the multimers that
-# still have something to find, and running the full prefilter on them is the second half
-# of the cascade. It is quadratic like any prefilter, but on reps/all of the database, so
-# it costs (reps/all)^2 of what the same call would have cost in round 0.
-#
-# The hits are keyed by the original chain keys, so the round below runs against the full
-# input unchanged: only representative chains have an entry, so only representative
-# multimers emit candidates, and the ones round 0 already clustered are skipped for free.
+# Round 0 is allowed to be cheap and therefore lossy.
 if [ "$PREFMODE" != "EXHAUSTIVE" ]; then
     if notExists "${TMP_PATH}/rep_ss.dbtype"; then
         awk '{ print $1 }' "${TMP_PATH}/clu_0.index" | sort -n > "${TMP_PATH}/rep_mult.keys"
@@ -189,19 +162,8 @@ if [ "$PREFMODE" != "EXHAUSTIVE" ]; then
     R=1
 fi
 
-# The expansion rounds read this instead of the chain prefilter. It has to be folded from
-# every chain prefilter the workflow ran, not just the first one: the rounds walk the
-# neighbourhood of each multimer, and a cheap round 0 leaves that neighbourhood too thin
-# for them to move anything. Both prefilters are keyed by chain, and multimerneighbors
-# keeps the best score per target multimer, so merging them first costs one pass and
-# cannot double count.
 if notExists "${TMP_PATH}/nbr.dbtype"; then
     if exists "${TMP_PATH}/cgroups.dbtype"; then
-        # The two prefilters live in different key spaces now: round 0's is filed under
-        # the group representatives, the pass over the representatives under the real
-        # chains. So each is folded to multimer level on its own terms and the two are
-        # concatenated; multimerexpand keeps the best score per target multimer, so a
-        # neighbour found by both costs nothing.
         if notExists "${TMP_PATH}/nbr_0.dbtype"; then
             # shellcheck disable=SC2086
             "$MMSEQS" multimerneighbors "${INPUT}" "${INPUT}" "${TMP_PATH}/pref" "${TMP_PATH}/nbr_0" \
@@ -236,13 +198,6 @@ if notExists "${TMP_PATH}/nbr.dbtype"; then
     fi
 fi
 
-# Expansion rounds. A top-k graph caps how large a cluster can grow, because set-cover can
-# only absorb what the centre is joined to: on 57,448 dimers the largest cluster fell from
-# 788 to 184 at k=50. Mode 0 puts every multimer in front of the centres of the clusters
-# its own neighbours landed in, which is the far members of a big cluster meeting their
-# centre, and mode 1 puts the centres in front of each other, which is what moves the
-# representatives that could still have merged. Both emit a constant number of pairs per
-# multimer and skip whatever earlier rounds already aligned.
 for MODE in ${EXPAND_SCHEDULE}; do
     PREV="${R}"
     R="$((R+1))"
