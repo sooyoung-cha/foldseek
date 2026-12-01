@@ -151,9 +151,8 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
                 }
                 ranked.emplace_back(-candidates[c].second, candidates[c].first);
             }
-            if (topK > 0 && ranked.size() > topK) {
-                std::partial_sort(ranked.begin(), ranked.begin() + topK, ranked.end());
-                ranked.resize(topK);
+            if (topK > 0) {
+                SORT_SERIAL(ranked.begin(), ranked.end());
             }
             // a multimer pair counts as done when either side already listed the other,
             // because the earlier round emitted it in one direction only
@@ -179,7 +178,8 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
             alreadyDoneCx.erase(std::unique(alreadyDoneCx.begin(), alreadyDoneCx.end()), alreadyDoneCx.end());
 
             std::vector<unsigned int> targets;
-            for (size_t r = 0; r < ranked.size(); r++) {
+            size_t kept = 0;
+            for (size_t r = 0; r < ranked.size() && (topK == 0 || kept < topK); r++) {
                 const unsigned int tCx = ranked[r].second;
                 if (std::binary_search(alreadyDoneCx.begin(), alreadyDoneCx.end(), tCx)) {
                     continue;
@@ -208,6 +208,7 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
                 if (done) {
                     continue;
                 }
+                kept++;
                 targets.insert(targets.end(), tChainKeys.begin(), tChainKeys.end());
             }
             SORT_SERIAL(targets.begin(), targets.end());

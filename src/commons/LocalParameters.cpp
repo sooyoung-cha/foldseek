@@ -50,7 +50,7 @@ LocalParameters::LocalParameters() :
         PARAM_MULTIMER_PREFILTER_TOPK(PARAM_MULTIMER_PREFILTER_TOPK_ID, "--multimer-prefilter-topk", "Neighbours kept per multimer", "keep only the N best scoring candidate multimers of each query, so the work per multimer is a constant and does not grow with the database (0 to switch off)", typeid(int), (void *) &multimerPrefilterTopk, "^[0-9]{1}[0-9]*$"),
         PARAM_MULTIMER_EXPAND_MODE(PARAM_MULTIMER_EXPAND_MODE_ID, "--multimer-expand-mode", "Expansion round", "What the expansion round emits:\n0: every multimer against the centres of its neighbours' clusters\n1: every centre against the other centres", typeid(int), (void *) &multimerExpandMode, "^[0-1]{1}$"),
         PARAM_MULTIMER_EXPAND_TOPK(PARAM_MULTIMER_EXPAND_TOPK_ID, "--multimer-expand-topk", "Neighbours kept per expansion round", "candidates each expansion round may add per multimer", typeid(int), (void *) &multimerExpandTopk, "^[0-9]{1}[0-9]*$"),
-        PARAM_MULTIMER_EXPAND_ROUNDS(PARAM_MULTIMER_EXPAND_ROUNDS_ID, "--multimer-expand-rounds", "Expansion rounds", "how many rounds of each expansion mode to run", typeid(int), (void *) &multimerExpandRounds, "^[0-9]{1}[0-9]*$"),
+        PARAM_MULTIMER_EXPAND_ROUNDS(PARAM_MULTIMER_EXPAND_ROUNDS_ID, "--multimer-expand-rounds", "Expansion rounds", "how many expansion rounds to run", typeid(int), (void *) &multimerExpandRounds, "^[0-9]{1}[0-9]*$"),
         PARAM_CHAIN_GROUPS(PARAM_CHAIN_GROUPS_ID, "--chain-groups", "Chain groups", "a clustering of the chains whose representatives the chain prefilter was run over; hits against a representative are read as hits against every member of its group", typeid(std::string), (void *) &chainGroups, ""),
         PARAM_GROUP_PREFILTER(PARAM_GROUP_PREFILTER_ID, "--group-prefilter", "Prefilter over chain groups", "group the near identical chains first and run the chain prefilter over one chain per group, which is the quadratic stage, then hand its hits down to the members (0 to switch off)", typeid(int), (void *) &groupPrefilter, "^[0-1]{1}$"),
         PARAM_GROUP_MIN_SEQ_ID(PARAM_GROUP_MIN_SEQ_ID_ID, "--group-min-seq-id", "Chain group identity", "how alike two chains have to be to share one hit list under --group-prefilter; looser means fewer groups and a cheaper prefilter, at the risk of a member missing a hit its representative does not have", typeid(float), (void *) &groupMinSeqId, "^0(\\.[0-9]+)?|1(\\.0+)?$"),
@@ -390,9 +390,10 @@ LocalParameters::LocalParameters() :
     multimerclusterworkflow  = combineList(multimersearchworkflow, clust);
 
     // linmultimerclusterworkflow; multimerexpand already carries
-    // --multimer-expand-topk and --multimer-expand-mode
+    // --multimer-expand-topk
     linmultimerclusterworkflow = combineList(multimerclusterworkflow, multimerprefilter);
     linmultimerclusterworkflow = combineList(linmultimerclusterworkflow, multimerexpand);
+    linmultimerclusterworkflow = removeParameter(linmultimerclusterworkflow, PARAM_MULTIMER_EXPAND_MODE);
     linmultimerclusterworkflow.push_back(&PARAM_MULTIMER_EXPAND_ROUNDS);
     linmultimerclusterworkflow.push_back(&PARAM_EXPAND_MULTIMER_EVALUE);
     linmultimerclusterworkflow.push_back(&PARAM_ROUND0_SENSITIVITY);

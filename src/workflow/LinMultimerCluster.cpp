@@ -146,18 +146,11 @@ int linmultimercluster(int argc, const char **argv, const Command &command) {
     }
     cmd.addVariable("RUNNER", par.runner.c_str());
 
-    std::string schedule;
-    for (int i = 0; i < par.multimerExpandRounds; i++) {
-        schedule += (i == 0 ? "0" : " 0");
-    }
-    schedule += " 1";
-    cmd.addVariable("EXPAND_SCHEDULE", schedule.c_str());
+    cmd.addVariable("EXPAND_ROUNDS", SSTR(par.multimerExpandRounds).c_str());
 
     int origMode = par.multimerExpandMode;
     par.multimerExpandMode = 0;
-    cmd.addVariable("MULTIMEREXPAND_PAR0", par.createParameterString(par.multimerexpand).c_str());
-    par.multimerExpandMode = 1;
-    cmd.addVariable("MULTIMEREXPAND_PAR1", par.createParameterString(par.multimerexpand).c_str());
+    cmd.addVariable("MULTIMEREXPAND_PAR", par.createParameterString(par.multimerexpand).c_str());
     par.multimerExpandMode = origMode;
 
     cmd.addVariable("MULTIMERPREFILTER_PAR2", par.createParameterString(par.multimerprefilter).c_str());

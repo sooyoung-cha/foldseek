@@ -173,19 +173,16 @@ if notExists "${TMP_PATH}/nbr.dbtype"; then
     fi
 fi
 
-for MODE in ${EXPAND_SCHEDULE}; do
+I=0
+while [ "${I}" -lt "${EXPAND_ROUNDS}" ]; do
+    I="$((I+1))"
     PREV="${R}"
     R="$((R+1))"
-    if [ "${MODE}" = "0" ]; then
-        EXPAND_PAR="${MULTIMEREXPAND_PAR0}"
-    else
-        EXPAND_PAR="${MULTIMEREXPAND_PAR1}"
-    fi
     if notExists "${TMP_PATH}/multimer_pref_${R}.dbtype"; then
         # shellcheck disable=SC2086
         "$MMSEQS" multimerexpand "${INPUT}" "${INPUT}" "${TMP_PATH}/nbr" "${TMP_PATH}/clu_${PREV}" \
             "${TMP_PATH}/done_${PREV}" "${TMP_PATH}/multimer_pref_${R}" \
-            ${EXPAND_PAR} || fail "multimerexpand died"
+            ${MULTIMEREXPAND_PAR} || fail "multimerexpand died"
     fi
     round "${R}"
 done
