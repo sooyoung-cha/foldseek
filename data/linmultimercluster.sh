@@ -185,6 +185,11 @@ while [ "${I}" -lt "${EXPAND_ROUNDS}" ]; do
             ${MULTIMEREXPAND_PAR} || fail "multimerexpand died"
     fi
     round "${R}"
+    BEFORE="$(awk 'END { print NR }' "${TMP_PATH}/clu_${PREV}.index")"
+    AFTER="$(awk 'END { print NR }' "${TMP_PATH}/clu_${R}.index")"
+    if [ "$(((BEFORE - AFTER) * 10000))" -lt "$((BEFORE * 75))" ]; then
+        break
+    fi
 done
 
 if notExists "${RESULT}.dbtype"; then
