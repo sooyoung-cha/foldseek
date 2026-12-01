@@ -13,8 +13,6 @@
 #endif
 
 // The expansion round of the linear clustering workflow.
-static const int EXPAND_TO_CENTRES = 0;
-static const int EXPAND_BETWEEN_CENTRES = 1;
 
 int multimerexpand(int argc, const char **argv, const Command &command) {
     LocalParameters &par = LocalParameters::getLocalInstance();
@@ -67,12 +65,9 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
             data = Util::skipLine(data);
         }
     }
-    const int mode = par.multimerExpandMode;
     const size_t topK = (size_t) par.multimerExpandTopk;
-    Debug(Debug::INFO) << (mode == EXPAND_BETWEEN_CENTRES
-                           ? "Expanding between cluster centres"
-                           : "Expanding every multimer to its neighbours' cluster centres")
-                       << ", " << centreCount << " multimers clustered\n";
+    Debug(Debug::INFO) << "Expanding every multimer to its neighbours' cluster centres, "
+                       << centreCount << " multimers clustered\n";
 
     Debug::Progress progress(qComplexIndices.size());
 #pragma omp parallel
@@ -90,14 +85,6 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
             const unsigned int qComplexId = qComplexIndices[qCompIdx];
             const std::vector<unsigned int> &qChainKeys = complexIdToChainKeysMap.at(qComplexId);
             const unsigned int qCentreOf = (qComplexId < centreOf.size()) ? centreOf[qComplexId] : NO_CENTRE;
-            const bool qIsCentre = (qCentreOf == qComplexId);
-            if (mode == EXPAND_BETWEEN_CENTRES && qIsCentre == false) {
-                for (size_t i = 0; i < qChainKeys.size(); i++) {
-                    resultWriter.writeData("", 0, qChainKeys[i], thread_idx);
-                }
-                progress.updateProgress();
-                continue;
-            }
             const unsigned int qCentre = (qCentreOf == NO_CENTRE) ? qComplexId : qCentreOf;
 
             candidates.clear();
@@ -122,11 +109,6 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
                         continue;
                     }
                     if (tCentre == qCentre || tCentre == qComplexId) {
-                        data = Util::skipLine(data);
-                        continue;
-                    }
-                    if (mode == EXPAND_BETWEEN_CENTRES && cIt->second != tCentre) {
-                        // only centres talk to centres at this level
                         data = Util::skipLine(data);
                         continue;
                     }

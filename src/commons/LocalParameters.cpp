@@ -48,9 +48,8 @@ LocalParameters::LocalParameters() :
         PARAM_MULTIMER_PREFILTER_MIN_SCORE(PARAM_MULTIMER_PREFILTER_MIN_SCORE_ID, "--multimer-prefilter-min-score", "Single strong chain hit score", "keep a multimer pair whose chains admit no one to one matching when its best chain hit scores at least this (0 to switch off)", typeid(int), (void *) &multimerPrefilterMinScore, "^[0-9]{1}[0-9]*$"),
         PARAM_MULTIMER_PREFILTER_MODE(PARAM_MULTIMER_PREFILTER_MODE_ID, "--multimer-prefilter-mode", "Chain pairs to emit", "Chain pairs handed to the alignment:\n0: the whole cross product\n1: only the pairs of the matching that kept the multimer pair", typeid(int), (void *) &multimerPrefilterMode, "^[0-1]{1}$"),
         PARAM_MULTIMER_PREFILTER_TOPK(PARAM_MULTIMER_PREFILTER_TOPK_ID, "--multimer-prefilter-topk", "Neighbours kept per multimer", "keep only the N best scoring candidate multimers of each query, so the work per multimer is a constant and does not grow with the database (0 to switch off)", typeid(int), (void *) &multimerPrefilterTopk, "^[0-9]{1}[0-9]*$"),
-        PARAM_MULTIMER_EXPAND_MODE(PARAM_MULTIMER_EXPAND_MODE_ID, "--multimer-expand-mode", "Expansion round", "What the expansion round emits:\n0: every multimer against the centres of its neighbours' clusters\n1: every centre against the other centres", typeid(int), (void *) &multimerExpandMode, "^[0-1]{1}$"),
         PARAM_MULTIMER_EXPAND_TOPK(PARAM_MULTIMER_EXPAND_TOPK_ID, "--multimer-expand-topk", "Neighbours kept per expansion round", "candidates each expansion round may add per multimer", typeid(int), (void *) &multimerExpandTopk, "^[0-9]{1}[0-9]*$"),
-        PARAM_MULTIMER_EXPAND_ROUNDS(PARAM_MULTIMER_EXPAND_ROUNDS_ID, "--multimer-expand-rounds", "Expansion rounds", "how many expansion rounds to run", typeid(int), (void *) &multimerExpandRounds, "^[0-9]{1}[0-9]*$"),
+        PARAM_MULTIMER_EXPAND_ROUNDS(PARAM_MULTIMER_EXPAND_ROUNDS_ID, "--multimer-expand-rounds", "Maximum expansion rounds", "the most expansion rounds to run; it stops earlier once a round shrinks the cluster count by less than 0.75%", typeid(int), (void *) &multimerExpandRounds, "^[0-9]{1}[0-9]*$"),
         PARAM_CHAIN_GROUPS(PARAM_CHAIN_GROUPS_ID, "--chain-groups", "Chain groups", "a clustering of the chains whose representatives the chain prefilter was run over; hits against a representative are read as hits against every member of its group", typeid(std::string), (void *) &chainGroups, ""),
         PARAM_GROUP_PREFILTER(PARAM_GROUP_PREFILTER_ID, "--group-prefilter", "Prefilter over chain groups", "group the near identical chains first and run the chain prefilter over one chain per group, which is the quadratic stage, then hand its hits down to the members (0 to switch off)", typeid(int), (void *) &groupPrefilter, "^[0-1]{1}$"),
         PARAM_GROUP_MIN_SEQ_ID(PARAM_GROUP_MIN_SEQ_ID_ID, "--group-min-seq-id", "Chain group identity", "how alike two chains have to be to share one hit list under --group-prefilter; looser means fewer groups and a cheaper prefilter, at the risk of a member missing a hit its representative does not have", typeid(float), (void *) &groupMinSeqId, "^0(\\.[0-9]+)?|1(\\.0+)?$"),
@@ -304,7 +303,6 @@ LocalParameters::LocalParameters() :
     multimerprefilter.push_back(&PARAM_CHAIN_GROUPS);
     multimerprefilter.push_back(&PARAM_MAX_SEQS);
     multimerexpand.push_back(&PARAM_MULTIMER_EXPAND_TOPK);
-    multimerexpand.push_back(&PARAM_MULTIMER_EXPAND_MODE);
     multimerexpand.push_back(&PARAM_THREADS);
     multimerexpand.push_back(&PARAM_COMPRESSED);
     multimerexpand.push_back(&PARAM_V);
@@ -393,7 +391,6 @@ LocalParameters::LocalParameters() :
     // --multimer-expand-topk
     linmultimerclusterworkflow = combineList(multimerclusterworkflow, multimerprefilter);
     linmultimerclusterworkflow = combineList(linmultimerclusterworkflow, multimerexpand);
-    linmultimerclusterworkflow = removeParameter(linmultimerclusterworkflow, PARAM_MULTIMER_EXPAND_MODE);
     linmultimerclusterworkflow.push_back(&PARAM_MULTIMER_EXPAND_ROUNDS);
     linmultimerclusterworkflow.push_back(&PARAM_EXPAND_MULTIMER_EVALUE);
     linmultimerclusterworkflow.push_back(&PARAM_ROUND0_SENSITIVITY);
@@ -479,9 +476,8 @@ LocalParameters::LocalParameters() :
     multimerPrefilterMinScore = 0;
     multimerPrefilterMode = 0;
     multimerPrefilterTopk = 0;
-    multimerExpandMode = 0;
     multimerExpandTopk = 200;
-    multimerExpandRounds = 3;
+    multimerExpandRounds = 10;
     round0Sensitivity = 0.0;
     chainGroups = "";
     groupPrefilter = 0;

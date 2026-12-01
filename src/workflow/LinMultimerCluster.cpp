@@ -20,7 +20,7 @@ void setLinMultimerClusterDefaults(LocalParameters *p) {
     p->removeTmpFiles = true;
     p->multimerPrefilterTopk = 50;
     p->multimerExpandTopk = 200;
-    p->multimerExpandRounds = 3;
+    p->multimerExpandRounds = 10;
 }
 
 void mustsetLinMultimerCluster(LocalParameters *p) {
@@ -148,10 +148,7 @@ int linmultimercluster(int argc, const char **argv, const Command &command) {
 
     cmd.addVariable("EXPAND_ROUNDS", SSTR(par.multimerExpandRounds).c_str());
 
-    int origMode = par.multimerExpandMode;
-    par.multimerExpandMode = 0;
     cmd.addVariable("MULTIMEREXPAND_PAR", par.createParameterString(par.multimerexpand).c_str());
-    par.multimerExpandMode = origMode;
 
     cmd.addVariable("MULTIMERPREFILTER_PAR2", par.createParameterString(par.multimerprefilter).c_str());
 

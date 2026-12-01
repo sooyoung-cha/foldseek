@@ -217,7 +217,6 @@ public:
     PARAMETER(PARAM_MULTIMER_PREFILTER_MIN_SCORE)
     PARAMETER(PARAM_MULTIMER_PREFILTER_MODE)
     PARAMETER(PARAM_MULTIMER_PREFILTER_TOPK)
-    PARAMETER(PARAM_MULTIMER_EXPAND_MODE)
     PARAMETER(PARAM_MULTIMER_EXPAND_TOPK)
     PARAMETER(PARAM_MULTIMER_EXPAND_ROUNDS)
     PARAMETER(PARAM_ROUND0_SENSITIVITY)
@@ -264,7 +263,6 @@ public:
     int multimerPrefilterMinScore;
     int multimerPrefilterMode;
     int multimerPrefilterTopk;
-    int multimerExpandMode;
     int multimerExpandTopk;
     int multimerExpandRounds;
     float round0Sensitivity;
