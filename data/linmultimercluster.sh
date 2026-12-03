@@ -179,10 +179,16 @@ while [ "${I}" -lt "${EXPAND_ROUNDS}" ]; do
     PREV="${R}"
     R="$((R+1))"
     if notExists "${TMP_PATH}/multimer_pref_${R}.dbtype"; then
+        PREV_RES="${TMP_PATH}/multimer_res_${PREV}"
+        EXPAND_PAR="${MULTIMEREXPAND_PAR}"
+        if [ "${I}" -eq 1 ]; then
+            PREV_RES="${TMP_PATH}/multimer_result"
+            EXPAND_PAR="$(echo "${MULTIMEREXPAND_PAR}" | sed 's/--multimer-expand-idle-topk [0-9]*/--multimer-expand-idle-topk 0/')"
+        fi
         # shellcheck disable=SC2086
-        "$MMSEQS" multimerexpand "${INPUT}" "${INPUT}" "${TMP_PATH}/nbr" "${TMP_PATH}/clu_${PREV}" \
+        "$MMSEQS" multimerexpand "${INPUT}" "${PREV_RES}" "${TMP_PATH}/nbr" "${TMP_PATH}/clu_${PREV}" \
             "${TMP_PATH}/done_${PREV}" "${TMP_PATH}/multimer_pref_${R}" \
-            ${MULTIMEREXPAND_PAR} || fail "multimerexpand died"
+            ${EXPAND_PAR} || fail "multimerexpand died"
     fi
     round "${R}"
     BEFORE="$(awk 'END { print NR }' "${TMP_PATH}/clu_${PREV}.index")"

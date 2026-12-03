@@ -616,10 +616,10 @@ std::vector<Command> foldseekCommands = {
                 "Expansion round of the linear multimer clustering: candidates against cluster centres",
                 NULL,
                 "Sooyoung Cha <ellen2g77@gmail.com>",
-                "<i:queryDB> <i:targetDB> <i:prefilterDB> <i:clusterDB> <i:doneDB> <o:prefilterDB>",
+                "<i:queryDB> <i:prevResultDB> <i:prefilterDB> <i:clusterDB> <i:doneDB> <o:prefilterDB>",
                 CITATION_FOLDSEEK_INTERFACE, {
                                         {"queryDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::sequenceDb },
-                                        {"targetDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::sequenceDb },
+                                        {"prevResultDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::resultDb },
                                         {"prefilterDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::resultDb },
                                         {"clusterDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::clusterDb },
                                         {"doneDB", DbType::ACCESS_MODE_INPUT, DbType::NEED_DATA, &DbValidator::resultDb },

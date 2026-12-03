@@ -25,6 +25,13 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
                                   DBReader<unsigned int>::USE_INDEX|DBReader<unsigned int>::USE_DATA);
     cluDbr.open(DBReader<unsigned int>::LINEAR_ACCCESS);
 
+    const size_t idleTopK = (size_t) par.multimerExpandIdleTopk;
+    DBReader<unsigned int> prevResDbr(par.db2.c_str(), par.db2Index.c_str(), par.threads,
+                                      DBReader<unsigned int>::USE_INDEX);
+    if (idleTopK > 0) {
+        prevResDbr.open(DBReader<unsigned int>::LINEAR_ACCCESS);
+    }
+
     DBReader<unsigned int> doneDbr(par.db5.c_str(), par.db5Index.c_str(), par.threads,
                                    DBReader<unsigned int>::USE_INDEX|DBReader<unsigned int>::USE_DATA);
     doneDbr.open(DBReader<unsigned int>::LINEAR_ACCCESS);
@@ -69,8 +76,9 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
     Debug(Debug::INFO) << "Expanding every multimer to its neighbours' cluster centres, "
                        << centreCount << " multimers clustered\n";
 
+    size_t idleCount = 0;
     Debug::Progress progress(qComplexIndices.size());
-#pragma omp parallel
+#pragma omp parallel reduction(+:idleCount)
     {
         unsigned int thread_idx = 0;
 #ifdef OPENMP
@@ -159,9 +167,21 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
             SORT_SERIAL(alreadyDoneCx.begin(), alreadyDoneCx.end());
             alreadyDoneCx.erase(std::unique(alreadyDoneCx.begin(), alreadyDoneCx.end()), alreadyDoneCx.end());
 
+            size_t limit = topK;
+            if (idleTopK > 0) {
+                bool accepted = false;
+                for (size_t i = 0; i < qChainKeys.size() && accepted == false; i++) {
+                    const size_t rId = prevResDbr.getId(qChainKeys[i]);
+                    accepted = rId != DB_ENTRY_NOT_FOUND && prevResDbr.getEntryLen(rId) > 1;
+                }
+                if (accepted == false) {
+                    limit = (topK == 0) ? idleTopK : std::min(topK, idleTopK);
+                    idleCount++;
+                }
+            }
             std::vector<unsigned int> targets;
             size_t kept = 0;
-            for (size_t r = 0; r < ranked.size() && (topK == 0 || kept < topK); r++) {
+            for (size_t r = 0; r < ranked.size() && (limit == 0 || kept < limit); r++) {
                 const unsigned int tCx = ranked[r].second;
                 if (std::binary_search(alreadyDoneCx.begin(), alreadyDoneCx.end(), tCx)) {
                     continue;
@@ -205,6 +225,11 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
             }
             progress.updateProgress();
         }
+    }
+    if (idleTopK > 0) {
+        Debug(Debug::INFO) << idleCount << " multimers had nothing accepted in the previous round, kept to "
+                           << idleTopK << " candidates\n";
+        prevResDbr.close();
     }
     resultWriter.close(false);
     doneDbr.close();

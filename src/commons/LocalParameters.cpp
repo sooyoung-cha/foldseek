@@ -49,6 +49,7 @@ LocalParameters::LocalParameters() :
         PARAM_MULTIMER_PREFILTER_MODE(PARAM_MULTIMER_PREFILTER_MODE_ID, "--multimer-prefilter-mode", "Chain pairs to emit", "Chain pairs handed to the alignment:\n0: the whole cross product\n1: only the pairs of the matching that kept the multimer pair", typeid(int), (void *) &multimerPrefilterMode, "^[0-1]{1}$"),
         PARAM_MULTIMER_PREFILTER_TOPK(PARAM_MULTIMER_PREFILTER_TOPK_ID, "--multimer-prefilter-topk", "Neighbours kept per multimer", "keep only the N best scoring candidate multimers of each query, so the work per multimer is a constant and does not grow with the database (0 to switch off)", typeid(int), (void *) &multimerPrefilterTopk, "^[0-9]{1}[0-9]*$"),
         PARAM_MULTIMER_EXPAND_TOPK(PARAM_MULTIMER_EXPAND_TOPK_ID, "--multimer-expand-topk", "Neighbours kept per expansion round", "candidates each expansion round may add per multimer", typeid(int), (void *) &multimerExpandTopk, "^[0-9]{1}[0-9]*$"),
+        PARAM_MULTIMER_EXPAND_IDLE_TOPK(PARAM_MULTIMER_EXPAND_IDLE_TOPK_ID, "--multimer-expand-idle-topk", "Neighbours kept after an idle round", "candidates an expansion round may add per multimer when none of its candidates in the previous round was accepted (0 to switch off)", typeid(int), (void *) &multimerExpandIdleTopk, "^[0-9]{1}[0-9]*$"),
         PARAM_MULTIMER_EXPAND_ROUNDS(PARAM_MULTIMER_EXPAND_ROUNDS_ID, "--multimer-expand-rounds", "Maximum expansion rounds", "the most expansion rounds to run; it stops earlier once a round shrinks the cluster count by less than 0.75%", typeid(int), (void *) &multimerExpandRounds, "^[0-9]{1}[0-9]*$"),
         PARAM_CHAIN_GROUPS(PARAM_CHAIN_GROUPS_ID, "--chain-groups", "Chain groups", "a clustering of the chains whose representatives the chain prefilter was run over; hits against a representative are read as hits against every member of its group", typeid(std::string), (void *) &chainGroups, ""),
         PARAM_GROUP_PREFILTER(PARAM_GROUP_PREFILTER_ID, "--group-prefilter", "Prefilter over chain groups", "group the near identical chains first and run the chain prefilter over one chain per group, which is the quadratic stage, then hand its hits down to the members (0 to switch off)", typeid(int), (void *) &groupPrefilter, "^[0-1]{1}$"),
@@ -303,6 +304,7 @@ LocalParameters::LocalParameters() :
     multimerprefilter.push_back(&PARAM_CHAIN_GROUPS);
     multimerprefilter.push_back(&PARAM_MAX_SEQS);
     multimerexpand.push_back(&PARAM_MULTIMER_EXPAND_TOPK);
+    multimerexpand.push_back(&PARAM_MULTIMER_EXPAND_IDLE_TOPK);
     multimerexpand.push_back(&PARAM_THREADS);
     multimerexpand.push_back(&PARAM_COMPRESSED);
     multimerexpand.push_back(&PARAM_V);
@@ -477,6 +479,7 @@ LocalParameters::LocalParameters() :
     multimerPrefilterMode = 0;
     multimerPrefilterTopk = 0;
     multimerExpandTopk = 200;
+    multimerExpandIdleTopk = 25;
     multimerExpandRounds = 10;
     round0Sensitivity = 0.0;
     chainGroups = "";
