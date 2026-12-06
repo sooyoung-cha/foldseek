@@ -118,6 +118,10 @@ round () {
         # shellcheck disable=SC2086
         "$MMSEQS" mergedbs "${INPUT}" "${TMP_PATH}/done_${R}" "${TMP_PATH}/done_$((R-1))" \
             "${TMP_PATH}/multimer_pref_${R}" ${VERBOSITY_PAR} || fail "mergedbs died"
+        if [ -n "${REMOVE_TMP}" ]; then
+            # shellcheck disable=SC2086
+            "$MMSEQS" rmdb "${TMP_PATH}/done_$((R-1))" ${VERBOSITY_PAR}
+        fi
     fi
 }
 
@@ -210,6 +214,8 @@ if [ -n "${REMOVE_TMP}" ]; then
         "$MMSEQS" rmdb "${TMP_PATH}/multimer_pref_${I}" ${VERBOSITY_PAR}
         # shellcheck disable=SC2086
         "$MMSEQS" rmdb "${TMP_PATH}/multimer_aln_${I}" ${VERBOSITY_PAR}
+        # shellcheck disable=SC2086
+        "$MMSEQS" rmdb "${TMP_PATH}/multimer_res_${I}" ${VERBOSITY_PAR}
         # shellcheck disable=SC2086
         "$MMSEQS" rmdb "${TMP_PATH}/done_${I}" ${VERBOSITY_PAR}
         # shellcheck disable=SC2086

@@ -52,8 +52,18 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
                                   complexIdToChainKeysMap, qComplexIndices);
 
     // complex -> the centre of the cluster it was put in, by the previous round
+    std::vector<unsigned int> complexIds;
+    complexIds.reserve(complexIdToChainKeysMap.size());
+    for (complexIdToChainKeys_t::const_iterator it = complexIdToChainKeysMap.begin(); it != complexIdToChainKeysMap.end(); ++it) {
+        complexIds.push_back(it->first);
+    }
+    const size_t NO_INDEX = SIZE_MAX;
+    auto indexOf = [&complexIds, NO_INDEX](unsigned int complexId) {
+        std::vector<unsigned int>::const_iterator it = std::lower_bound(complexIds.begin(), complexIds.end(), complexId);
+        return (it != complexIds.end() && *it == complexId) ? (size_t) (it - complexIds.begin()) : NO_INDEX;
+    };
     const unsigned int NO_CENTRE = UINT_MAX;
-    std::vector<unsigned int> centreOf;
+    std::vector<unsigned int> centreOf(complexIds.size(), NO_CENTRE);
     size_t centreCount = 0;
     for (size_t id = 0; id < cluDbr.getSize(); id++) {
         const unsigned int centre = cluDbr.getDbKey(id);
@@ -61,20 +71,55 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
         while (*data != '\0') {
             char keyBuffer[255 + 1];
             Util::parseKey(data, keyBuffer);
-            const unsigned int complexId = (unsigned int) strtoul(keyBuffer, NULL, 10);
-            if (complexId >= centreOf.size()) {
-                centreOf.resize(complexId + 1, NO_CENTRE);
+            const size_t idx = indexOf((unsigned int) strtoul(keyBuffer, NULL, 10));
+            if (idx != NO_INDEX) {
+                if (centreOf[idx] == NO_CENTRE) {
+                    centreCount++;
+                }
+                centreOf[idx] = centre;
             }
-            if (centreOf[complexId] == NO_CENTRE) {
-                centreCount++;
-            }
-            centreOf[complexId] = centre;
             data = Util::skipLine(data);
         }
     }
     const size_t topK = (size_t) par.multimerExpandTopk;
     Debug(Debug::INFO) << "Expanding every multimer to its neighbours' cluster centres, "
                        << centreCount << " multimers clustered\n";
+
+    std::vector<std::vector<unsigned int> > doneCx(complexIds.size());
+#pragma omp parallel
+    {
+        unsigned int thread_idx = 0;
+#ifdef OPENMP
+        thread_idx = static_cast<unsigned int>(omp_get_thread_num());
+#endif
+        std::vector<unsigned int> cx;
+#pragma omp for schedule(dynamic, 1)
+        for (size_t qCompIdx = 0; qCompIdx < qComplexIndices.size(); qCompIdx++) {
+            const unsigned int qComplexId = qComplexIndices[qCompIdx];
+            const std::vector<unsigned int> &qChainKeys = complexIdToChainKeysMap.at(qComplexId);
+            cx.clear();
+            for (size_t i = 0; i < qChainKeys.size(); i++) {
+                const size_t dId = doneDbr.getId(qChainKeys[i]);
+                if (dId == DB_ENTRY_NOT_FOUND) {
+                    continue;
+                }
+                char *data = doneDbr.getData(dId, thread_idx);
+                while (*data != '\0') {
+                    char keyBuffer[255 + 1];
+                    Util::parseKey(data, keyBuffer);
+                    chainKeyToComplexId_t::const_iterator c =
+                        chainKeyToComplexIdMap.find((unsigned int) strtoul(keyBuffer, NULL, 10));
+                    if (c != chainKeyToComplexIdMap.end()) {
+                        cx.push_back(c->second);
+                    }
+                    data = Util::skipLine(data);
+                }
+            }
+            SORT_SERIAL(cx.begin(), cx.end());
+            doneCx[indexOf(qComplexId)].assign(cx.begin(), std::unique(cx.begin(), cx.end()));
+        }
+    }
+    doneDbr.close();
 
     size_t idleCount = 0;
     Debug::Progress progress(qComplexIndices.size());
@@ -85,20 +130,20 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
         thread_idx = static_cast<unsigned int>(omp_get_thread_num());
 #endif
         std::vector<std::pair<unsigned int, int> > candidates;
-        std::vector<unsigned int> alreadyDoneCx;
         std::vector<std::pair<int, unsigned int> > ranked;
         resultToWrite_t result;
 #pragma omp for schedule(dynamic, 1)
         for (size_t qCompIdx = 0; qCompIdx < qComplexIndices.size(); qCompIdx++) {
             const unsigned int qComplexId = qComplexIndices[qCompIdx];
             const std::vector<unsigned int> &qChainKeys = complexIdToChainKeysMap.at(qComplexId);
-            const unsigned int qCentreOf = (qComplexId < centreOf.size()) ? centreOf[qComplexId] : NO_CENTRE;
+            const size_t qIdx = indexOf(qComplexId);
+            const unsigned int qCentreOf = centreOf[qIdx];
             const unsigned int qCentre = (qCentreOf == NO_CENTRE) ? qComplexId : qCentreOf;
 
             candidates.clear();
             for (size_t i = 0; i < qChainKeys.size(); i++) {
-                const unsigned int qId = alnDbr.getId(qChainKeys[i]);
-                if (qId == NOT_AVAILABLE_CHAIN_KEY) {
+                const size_t qId = alnDbr.getId(qChainKeys[i]);
+                if (qId == DB_ENTRY_NOT_FOUND) {
                     continue;
                 }
                 char *data = alnDbr.getData(qId, thread_idx);
@@ -111,7 +156,7 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
                         data = Util::skipLine(data);
                         continue;
                     }
-                    const unsigned int tCentre = (cIt->second < centreOf.size()) ? centreOf[cIt->second] : NO_CENTRE;
+                    const unsigned int tCentre = centreOf[indexOf(cIt->second)];
                     if (tCentre == NO_CENTRE) {
                         data = Util::skipLine(data);
                         continue;
@@ -144,28 +189,7 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
             if (topK > 0) {
                 SORT_SERIAL(ranked.begin(), ranked.end());
             }
-            // a multimer pair counts as done when either side already listed the other,
-            // because the earlier round emitted it in one direction only
-            alreadyDoneCx.clear();
-            for (size_t i = 0; i < qChainKeys.size(); i++) {
-                const unsigned int dId = doneDbr.getId(qChainKeys[i]);
-                if (dId == NOT_AVAILABLE_CHAIN_KEY) {
-                    continue;
-                }
-                char *data = doneDbr.getData(dId, thread_idx);
-                while (*data != '\0') {
-                    char keyBuffer[255 + 1];
-                    Util::parseKey(data, keyBuffer);
-                    chainKeyToComplexId_t::const_iterator c =
-                        chainKeyToComplexIdMap.find((unsigned int) strtoul(keyBuffer, NULL, 10));
-                    if (c != chainKeyToComplexIdMap.end()) {
-                        alreadyDoneCx.push_back(c->second);
-                    }
-                    data = Util::skipLine(data);
-                }
-            }
-            SORT_SERIAL(alreadyDoneCx.begin(), alreadyDoneCx.end());
-            alreadyDoneCx.erase(std::unique(alreadyDoneCx.begin(), alreadyDoneCx.end()), alreadyDoneCx.end());
+            const std::vector<unsigned int> &alreadyDoneCx = doneCx[qIdx];
 
             size_t limit = topK;
             if (idleTopK > 0) {
@@ -186,30 +210,11 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
                 if (std::binary_search(alreadyDoneCx.begin(), alreadyDoneCx.end(), tCx)) {
                     continue;
                 }
-                const std::vector<unsigned int> &tChainKeys = complexIdToChainKeysMap.at(tCx);
-                // the other direction: did that multimer already list ours?
-                bool done = false;
-                for (size_t j = 0; j < tChainKeys.size() && done == false; j++) {
-                    const unsigned int dId = doneDbr.getId(tChainKeys[j]);
-                    if (dId == NOT_AVAILABLE_CHAIN_KEY) {
-                        continue;
-                    }
-                    char *data = doneDbr.getData(dId, thread_idx);
-                    while (*data != '\0') {
-                        char keyBuffer[255 + 1];
-                        Util::parseKey(data, keyBuffer);
-                        chainKeyToComplexId_t::const_iterator c =
-                            chainKeyToComplexIdMap.find((unsigned int) strtoul(keyBuffer, NULL, 10));
-                        if (c != chainKeyToComplexIdMap.end() && c->second == qComplexId) {
-                            done = true;
-                            break;
-                        }
-                        data = Util::skipLine(data);
-                    }
-                }
-                if (done) {
+                const std::vector<unsigned int> &tDoneCx = doneCx[indexOf(tCx)];
+                if (std::binary_search(tDoneCx.begin(), tDoneCx.end(), qComplexId)) {
                     continue;
                 }
+                const std::vector<unsigned int> &tChainKeys = complexIdToChainKeysMap.at(tCx);
                 kept++;
                 targets.insert(targets.end(), tChainKeys.begin(), tChainKeys.end());
             }
@@ -232,7 +237,6 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
         prevResDbr.close();
     }
     resultWriter.close(false);
-    doneDbr.close();
     cluDbr.close();
     alnDbr.close();
     return EXIT_SUCCESS;
