@@ -252,7 +252,6 @@ public:
         maxDist = FLT_MIN;
         minDist = FLT_MAX;
         learningRate = LEARNING_RATE;
-        useDistMatrix = true;
     }
 
     bool getAlnClusters() {
@@ -289,8 +288,6 @@ private:
     std::unordered_set<unsigned int> qFoundChainKeys;
     std::unordered_set<unsigned int> dbFoundChainKeys;
     std::vector<float> distMatrix;
-    bool useDistMatrix;
-    static const size_t MAX_DIST_MATRIX_SIZE = 16 * 1024 * 1024;
     std::vector<cluster_t> currClusters;
     std::set<cluster_t> &finalClusters;
     std::map<unsigned int, float> qBestTmScore;
@@ -394,22 +391,10 @@ private:
             return (2 * n *i - i - i * i) / 2 + j - i - 1;
     }
 
-    float getDist(size_t i, size_t j) const {
-        if (useDistMatrix) {
-            return distMatrix[getDistMatrixIndex(i, j)];
-        }
-        return searchResult.alnVec[i].getDistance(searchResult.alnVec[j]);
-    }
-
     void fillDistMatrix() {
         size_t size = searchResult.alnVec.size();
         float dist;
-        const size_t pairCount = (size < 2) ? 0 : size * (size - 1) / 2;
-        useDistMatrix = pairCount <= MAX_DIST_MATRIX_SIZE;
-        std::vector<float>().swap(distMatrix);
-        if (useDistMatrix) {
-            distMatrix.resize(pairCount, 0.0f);
-        }
+        distMatrix.resize(size * (size - 1) / 2, 0.0f);
         for (size_t i = 0; i < searchResult.alnVec.size(); i++) {
             const ChainToChainAln &prevAln = searchResult.alnVec[i];
             for (size_t j = i + 1; j < searchResult.alnVec.size(); j++) {
@@ -417,9 +402,7 @@ private:
                 dist = prevAln.getDistance(currAln);
                 maxDist = std::max(maxDist, dist);
                 minDist = std::min(minDist, dist);
-                if (useDistMatrix) {
-                    distMatrix[getDistMatrixIndex(i, j)] = dist;
-                }
+                distMatrix[getDistMatrixIndex(i, j)] = dist;
             }
         }
         eps = minDist;
@@ -433,7 +416,7 @@ private:
             if (neighborIdx == centerIdx)
                 continue;
 
-            if (getDist(centerIdx, neighborIdx) >= eps)
+            if (distMatrix[getDistMatrixIndex(centerIdx, neighborIdx)] >= eps)
                 continue;
 
             neighborVec.emplace_back(neighborIdx);
@@ -490,7 +473,7 @@ private:
         dbBestTmScore.clear();
         qFoundChainKeys.clear();
         dbFoundChainKeys.clear();
-        std::vector<float>().swap(distMatrix);
+        distMatrix.clear();
         return !finalClusters.empty();
     }
 
@@ -538,7 +521,7 @@ private:
         for (auto neighborIdx: neighbors) {
             if (neighborIdx == centerIdx)
                 continue;
-            neighborsWithDist.emplace_back(neighborIdx, getDist(centerIdx, neighborIdx));
+            neighborsWithDist.emplace_back(neighborIdx, distMatrix[getDistMatrixIndex(centerIdx, neighborIdx)]);
         }
         SORT_SERIAL(neighborsWithDist.begin(), neighborsWithDist.end(), compareNeighborWithDist);
         neighbors.clear();
@@ -564,7 +547,7 @@ public:
         delete tmAligner;
     }
 
-    void getSearchResultLinesMap(std::vector<unsigned int> &qChainKeys, alignmentLinesMap_t &alignmentLinesMap, const std::vector<unsigned int> &dbChainKeyToComplexSlotVec, const std::vector<unsigned int> &dbComplexSlotToId, std::vector<unsigned int> &dbComplexIds, std::vector<unsigned int> &dbComplexSeenEpoch, unsigned int epoch) {
+    void getSearchResultLinesMap(std::vector<unsigned int> &qChainKeys, alignmentLinesMap_t &alignmentLinesMap, const std::vector<unsigned int> &dbChainKeyToComplexIdVec, std::vector<unsigned int> &dbComplexIds, std::vector<unsigned int> &dbComplexSeenEpoch, unsigned int epoch) {
         qResLen = getQueryResidueLength(qChainKeys);
         if (qResLen == 0) {
             return;
@@ -585,15 +568,15 @@ public:
             while (*data != '\0') {
                 Util::parseKey(data, dbKeyBuffer);
                 const auto dbChainKey = static_cast<unsigned int>(strtoul(dbKeyBuffer, NULL, 10));
-                const unsigned int dbComplexSlot = dbChainKey < dbChainKeyToComplexSlotVec.size()
-                                                   ? dbChainKeyToComplexSlotVec[dbChainKey]
-                                                   : NOT_AVAILABLE_CHAIN_KEY;
-                if (dbComplexSlot != NOT_AVAILABLE_CHAIN_KEY) {
+                const unsigned int dbComplexId = dbChainKey < dbChainKeyToComplexIdVec.size()
+                                                 ? dbChainKeyToComplexIdVec[dbChainKey]
+                                                 : NOT_AVAILABLE_CHAIN_KEY;
+                if (dbComplexId != NOT_AVAILABLE_CHAIN_KEY) {
                     // remember the db complexes this query is actually aligned to,
                     // so that the caller does not have to scan the whole target db
-                    if (dbComplexSeenEpoch[dbComplexSlot] != epoch) {
-                        dbComplexSeenEpoch[dbComplexSlot] = epoch;
-                        dbComplexIds.emplace_back(dbComplexSlot);
+                    if (dbComplexSeenEpoch[dbComplexId] != epoch) {
+                        dbComplexSeenEpoch[dbComplexId] = epoch;
+                        dbComplexIds.emplace_back(dbComplexId);
                     }
                     Util::getLine(data, dataSize, lineBuffer, 1024);
                     alignmentLinesMap.insert({{qChainKey, dbChainKey}, static_cast<std::string>(lineBuffer)});
@@ -603,9 +586,6 @@ public:
         } // for end
         // already unique, sort only to keep the visit order deterministic
         SORT_SERIAL(dbComplexIds.begin(), dbComplexIds.end());
-        for (size_t i = 0; i < dbComplexIds.size(); i++) {
-            dbComplexIds[i] = dbComplexSlotToId[dbComplexIds[i]];
-        }
     }
 
     void getSearchResultByDbComplex(unsigned int qComplexId, unsigned int dbComplexId, std::vector<unsigned int> &qChainKeys, std::vector<unsigned int> &dbChainKeys, alignmentLinesMap_t &alignmentLinesMap, SearchResult &searchResult) {
@@ -1285,17 +1265,11 @@ int scoremultimer(int argc, const char **argv, const Command &command) {
     for (chainKeyToComplexId_t::const_iterator it = dbChainKeyToComplexIdMap.begin(); it != dbChainKeyToComplexIdMap.end(); ++it) {
         maxDbChainKey = std::max(maxDbChainKey, it->first);
     }
-    std::vector<unsigned int> dbComplexSlotToId;
-    dbComplexSlotToId.reserve(dbComplexIdToChainKeysMap.size());
-    for (complexIdToChainKeys_t::const_iterator it = dbComplexIdToChainKeysMap.begin(); it != dbComplexIdToChainKeysMap.end(); ++it) {
-        dbComplexSlotToId.emplace_back(it->first);
-    }
-    std::vector<unsigned int> dbChainKeyToComplexSlotVec(static_cast<size_t>(maxDbChainKey) + 1, NOT_AVAILABLE_CHAIN_KEY);
+    std::vector<unsigned int> dbChainKeyToComplexIdVec(static_cast<size_t>(maxDbChainKey) + 1, NOT_AVAILABLE_CHAIN_KEY);
+    unsigned int maxDbComplexId = 0;
     for (chainKeyToComplexId_t::const_iterator it = dbChainKeyToComplexIdMap.begin(); it != dbChainKeyToComplexIdMap.end(); ++it) {
-        std::vector<unsigned int>::const_iterator slotIt = std::lower_bound(dbComplexSlotToId.begin(), dbComplexSlotToId.end(), it->second);
-        if (slotIt != dbComplexSlotToId.end() && *slotIt == it->second) {
-            dbChainKeyToComplexSlotVec[it->first] = (unsigned int) (slotIt - dbComplexSlotToId.begin());
-        }
+        dbChainKeyToComplexIdVec[it->first] = it->second;
+        maxDbComplexId = std::max(maxDbComplexId, it->second);
     }
 
     Debug::Progress progress(qComplexIndices.size());
@@ -1313,7 +1287,7 @@ int scoremultimer(int argc, const char **argv, const Command &command) {
         resultToWrite_t currentResultToWrite;
         alignmentLinesMap_t alignmentLinesMap;
         std::vector<unsigned int> dbComplexIds;
-        std::vector<unsigned int> dbComplexSeenEpoch(dbComplexSlotToId.size(), 0);
+        std::vector<unsigned int> dbComplexSeenEpoch(maxDbComplexId + 1, 0);
         unsigned int dbComplexEpoch = 0;
         SearchResult searchResult;
         std::vector<Assignment> assignments;
@@ -1334,7 +1308,7 @@ int scoremultimer(int argc, const char **argv, const Command &command) {
             // read the search file only once
             dbComplexIds.clear();
             dbComplexEpoch++;
-            complexScorer.getSearchResultLinesMap(qChainKeys, alignmentLinesMap, dbChainKeyToComplexSlotVec, dbComplexSlotToId, dbComplexIds, dbComplexSeenEpoch, dbComplexEpoch);
+            complexScorer.getSearchResultLinesMap(qChainKeys, alignmentLinesMap, dbChainKeyToComplexIdVec, dbComplexIds, dbComplexSeenEpoch, dbComplexEpoch);
             if (alignmentLinesMap.empty()) {
                 for (size_t qChainKeyIdx = 0; qChainKeyIdx < qChainKeys.size(); qChainKeyIdx++) {
                     resultWriter.writeData("", 0, qChainKeys[qChainKeyIdx], thread_idx);
