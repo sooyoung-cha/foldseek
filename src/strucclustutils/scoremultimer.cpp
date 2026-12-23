@@ -30,6 +30,22 @@ static inline float tmD0(int len) {
     return std::max(0.5f, 1.24f * std::cbrt(len - 15.0f) - 1.8f);
 }
 
+// CA coordinates of one chain, read once per complex pair: x[len], y[len], z[len]
+struct CaPool {
+    unsigned int len = 0;
+    std::vector<float> xyz;
+};
+
+template <typename T>
+static void clearAndRelease(std::vector<T> &v) {
+    // keep small buffers for reuse, but do not hold on to the memory of a huge complex pair
+    if (v.capacity() > (1u << 16)) {
+        std::vector<T>().swap(v);
+    } else {
+        v.clear();
+    }
+}
+
 // carrying chainToChainAlignments from the same query and target complex
 struct SearchResult {
     SearchResult() {}
@@ -40,6 +56,8 @@ struct SearchResult {
     unsigned int qResidueLen;
     unsigned int dbResidueLen;
     std::vector<ChainToChainAln> alnVec;
+    std::vector<CaPool> qCa;
+    std::vector<CaPool> dbCa;
 
     void resetDbComplex(std::vector<unsigned int> &chainKeys, unsigned int residueLen) {
         dbChainKeys = chainKeys;
@@ -55,11 +73,28 @@ struct SearchResult {
     }
 
     void clear() {
-        alnVec.clear();
+        clearAndRelease(alnVec);
+        qCa.clear();
+        dbCa.clear();
         qChainKeys.clear();
         dbChainKeys.clear();
     }
 };
+
+// Calls f(qx, qy, qz, dbx, dby, dbz) for every matched residue pair of aln, in backtrace order.
+template <typename F>
+static inline void forEachMatch(const SearchResult &searchResult, const ChainToChainAln &aln, F &&f) {
+    const CaPool &q = searchResult.qCa[aln.qPool];
+    const CaPool &t = searchResult.dbCa[aln.dbPool];
+    const float *qx = q.xyz.data(), *qy = qx + q.len, *qz = qx + 2 * (size_t) q.len;
+    const float *tx = t.xyz.data(), *ty = tx + t.len, *tz = tx + 2 * (size_t) t.len;
+    for (size_t k = 0; k + 2 < aln.runs.size(); k += 3) {
+        const unsigned int qs = aln.runs[k], ts = aln.runs[k + 1], n = aln.runs[k + 2];
+        for (unsigned int r = 0; r < n; r++) {
+            f(qx[qs + r], qy[qs + r], qz[qs + r], tx[ts + r], ty[ts + r], tz[ts + r]);
+        }
+    }
+}
 
 static inline float lddtDist2(const float *a, const float *b) {
     float D2 = 0;
@@ -179,14 +214,16 @@ struct Assignment {
     resultToWrite_t filterResult;
     unsigned int assignmentId;
 
-    void appendChainToChainAln(ChainToChainAln &aln) {
+    void appendChainToChainAln(const SearchResult &searchResult, const ChainToChainAln &aln) {
         matches += aln.matches;
-        qCaXVec.insert(qCaXVec.end(), aln.qChain.caVecX.begin(), aln.qChain.caVecX.end());
-        qCaYVec.insert(qCaYVec.end(), aln.qChain.caVecY.begin(), aln.qChain.caVecY.end());
-        qCaZVec.insert(qCaZVec.end(), aln.qChain.caVecZ.begin(), aln.qChain.caVecZ.end());
-        dbCaXVec.insert(dbCaXVec.end(), aln.dbChain.caVecX.begin(), aln.dbChain.caVecX.end());
-        dbCaYVec.insert(dbCaYVec.end(), aln.dbChain.caVecY.begin(), aln.dbChain.caVecY.end());
-        dbCaZVec.insert(dbCaZVec.end(), aln.dbChain.caVecZ.begin(), aln.dbChain.caVecZ.end());
+        forEachMatch(searchResult, aln, [&](float qx, float qy, float qz, float tx, float ty, float tz) {
+            qCaXVec.push_back(qx);
+            qCaYVec.push_back(qy);
+            qCaZVec.push_back(qz);
+            dbCaXVec.push_back(tx);
+            dbCaYVec.push_back(ty);
+            dbCaZVec.push_back(tz);
+        });
         matchLenVec.push_back(aln.matches);
         chainToChainResults.emplace_back(aln.qChain.chainKey, aln.resultToWrite);
     }
@@ -635,26 +672,26 @@ private:
         tLen.resize(n);
         for (size_t i = 0; i < n; i++) {
             const ChainToChainAln &aln = searchResult.alnVec[i];
-            const size_t m = aln.qChain.caVecX.size();
+            const size_t m = aln.matches;
             qLen[i] = aln.qLen;
             tLen[i] = aln.dbLen;
             double s[6] = {0, 0, 0, 0, 0, 0};
-            for (size_t r = 0; r < m; r++) {
-                s[0] += aln.qChain.caVecX[r]; s[1] += aln.qChain.caVecY[r]; s[2] += aln.qChain.caVecZ[r];
-                s[3] += aln.dbChain.caVecX[r]; s[4] += aln.dbChain.caVecY[r]; s[5] += aln.dbChain.caVecZ[r];
-            }
+            forEachMatch(searchResult, aln, [&](float qx, float qy, float qz, float tx, float ty, float tz) {
+                s[0] += qx; s[1] += qy; s[2] += qz;
+                s[3] += tx; s[4] += ty; s[5] += tz;
+            });
             const double inv = (m > 0) ? 1.0 / m : 0.0;
             for (int d = 0; d < 3; d++) {
                 qCen[3 * i + d] = (float) (s[d] * inv);
                 tCen[3 * i + d] = (float) (s[3 + d] * inv);
             }
             float rq = 0.0f, rt = 0.0f;
-            for (size_t r = 0; r < m; r++) {
-                const float qx = aln.qChain.caVecX[r] - qCen[3 * i], qy = aln.qChain.caVecY[r] - qCen[3 * i + 1], qz = aln.qChain.caVecZ[r] - qCen[3 * i + 2];
-                const float tx = aln.dbChain.caVecX[r] - tCen[3 * i], ty = aln.dbChain.caVecY[r] - tCen[3 * i + 1], tz = aln.dbChain.caVecZ[r] - tCen[3 * i + 2];
+            forEachMatch(searchResult, aln, [&](float ax, float ay, float az, float bx, float by, float bz) {
+                const float qx = ax - qCen[3 * i], qy = ay - qCen[3 * i + 1], qz = az - qCen[3 * i + 2];
+                const float tx = bx - tCen[3 * i], ty = by - tCen[3 * i + 1], tz = bz - tCen[3 * i + 2];
                 rq = std::max(rq, qx * qx + qy * qy + qz * qz);
                 rt = std::max(rt, tx * tx + ty * ty + tz * tz);
-            }
+            });
             radius[i] = std::sqrt(rq) + std::sqrt(rt) + 1e-3f;
         }
     }
@@ -666,14 +703,14 @@ private:
     double contribution(size_t i, const RigidTransform &tr) const {
         const ChainToChainAln &aln = searchResult.alnVec[i];
         double sum = 0.0;
-        for (size_t r = 0; r < aln.qChain.caVecX.size(); r++) {
+        forEachMatch(searchResult, aln, [&](float qx, float qy, float qz, float tx, float ty, float tz) {
             float x, y, z;
-            tr.apply(aln.dbChain.caVecX[r], aln.dbChain.caVecY[r], aln.dbChain.caVecZ[r], x, y, z);
-            x -= aln.qChain.caVecX[r];
-            y -= aln.qChain.caVecY[r];
-            z -= aln.qChain.caVecZ[r];
+            tr.apply(tx, ty, tz, x, y, z);
+            x -= qx;
+            y -= qy;
+            z -= qz;
             sum += term(x * x + y * y + z * z);
-        }
+        });
         return sum;
     }
 
@@ -684,7 +721,7 @@ private:
         y -= qCen[3 * i + 1];
         z -= qCen[3 * i + 2];
         const float d = std::max(0.0f, std::sqrt(x * x + y * y + z * z) - radius[i]);
-        return searchResult.alnVec[i].qChain.caVecX.size() * term((double) d * d);
+        return searchResult.alnVec[i].matches * term((double) d * d);
     }
 
     double mapChains(const RigidTransform &tr, Scratch &sc, cluster_t &picked) const {
@@ -730,16 +767,15 @@ private:
         SuperpositionFit fit;
         for (unsigned int i : picked) {
             const ChainToChainAln &aln = searchResult.alnVec[i];
-            for (size_t r = 0; r < aln.qChain.caVecX.size(); r++) {
+            forEachMatch(searchResult, aln, [&](float qx, float qy, float qz, float tx, float ty, float tz) {
                 float x, y, z;
-                tr.apply(aln.dbChain.caVecX[r], aln.dbChain.caVecY[r], aln.dbChain.caVecZ[r], x, y, z);
-                const float dx = x - aln.qChain.caVecX[r];
-                const float dy = y - aln.qChain.caVecY[r];
-                const float dz = z - aln.qChain.caVecZ[r];
+                tr.apply(tx, ty, tz, x, y, z);
+                const float dx = x - qx;
+                const float dy = y - qy;
+                const float dz = z - qz;
                 const float w = (float) term(dx * dx + dy * dy + dz * dz);
-                fit.add(aln.dbChain.caVecX[r], aln.dbChain.caVecY[r], aln.dbChain.caVecZ[r],
-                        aln.qChain.caVecX[r], aln.qChain.caVecY[r], aln.qChain.caVecZ[r], w * w);
-            }
+                fit.add(tx, ty, tz, qx, qy, qz, w * w);
+            });
         }
         return fit.solve(out);
     }
@@ -771,21 +807,20 @@ private:
             inCut.clear();
             for (unsigned int i : mapping) {
                 const ChainToChainAln &aln = searchResult.alnVec[i];
-                for (size_t r = 0; r < aln.qChain.caVecX.size(); r++) {
+                forEachMatch(searchResult, aln, [&](float qx, float qy, float qz, float tx, float ty, float tz) {
                     float x, y, z;
-                    tr.apply(aln.dbChain.caVecX[r], aln.dbChain.caVecY[r], aln.dbChain.caVecZ[r], x, y, z);
-                    x -= aln.qChain.caVecX[r];
-                    y -= aln.qChain.caVecY[r];
-                    z -= aln.qChain.caVecZ[r];
+                    tr.apply(tx, ty, tz, x, y, z);
+                    x -= qx;
+                    y -= qy;
+                    z -= qz;
                     const double d2 = x * x + y * y + z * z;
                     score += term(d2);
                     const bool close = d2 < searchCutSq;
                     inCut.push_back(close);
                     if (close) {
-                        fit.add(aln.dbChain.caVecX[r], aln.dbChain.caVecY[r], aln.dbChain.caVecZ[r],
-                                aln.qChain.caVecX[r], aln.qChain.caVecY[r], aln.qChain.caVecZ[r]);
+                        fit.add(tx, ty, tz, qx, qy, qz);
                     }
-                }
+                });
             }
             if (score > bestScore) {
                 bestScore = score;
@@ -859,16 +894,16 @@ private:
         const double qD0 = tmD0(qLen[i]), tD0 = tmD0(tLen[i]);
         const double qInv = 1.0 / (qD0 * qD0), tInv = 1.0 / (tD0 * tD0);
         double qs = 0.0, ts = 0.0;
-        for (size_t r = 0; r < aln.qChain.caVecX.size(); r++) {
+        forEachMatch(searchResult, aln, [&](float qx, float qy, float qz, float tx, float ty, float tz) {
             float x, y, z;
-            tr.apply(aln.dbChain.caVecX[r], aln.dbChain.caVecY[r], aln.dbChain.caVecZ[r], x, y, z);
-            x -= aln.qChain.caVecX[r];
-            y -= aln.qChain.caVecY[r];
-            z -= aln.qChain.caVecZ[r];
+            tr.apply(tx, ty, tz, x, y, z);
+            x -= qx;
+            y -= qy;
+            z -= qz;
             const double d2 = x * x + y * y + z * z;
             qs += 1.0 / (1.0 + d2 * qInv);
             ts += 1.0 / (1.0 + d2 * tInv);
-        }
+        });
         qTm = (qLen[i] > 0) ? (float) (qs / qLen[i]) : 0.0f;
         tTm = (tLen[i] > 0) ? (float) (ts / tLen[i]) : 0.0f;
     }
@@ -1166,6 +1201,8 @@ public:
         Coordinate16 qCoords;
         Coordinate16 tCoords;
         currAlns.clear();
+        std::vector<CaPool> qPool, dbPool;
+        std::vector<unsigned int> dbPoolOf(dbChainKeys.size(), UINT_MAX);
         Chain qChain;
         Chain dbChain;
         // for each chain from the query Complex
@@ -1179,10 +1216,15 @@ public:
             size_t qCaLength = qCaDbr->getEntryLen(qDbId);
             unsigned int qLen = qAlnResult.qLen;
             float *queryCaData = qCoords.read(qCaData, qAlnResult.qLen, qCaLength);
+            const unsigned int qPoolId = (unsigned int) qPool.size();
+            qPool.emplace_back();
+            qPool.back().len = qLen;
+            qPool.back().xyz.assign(queryCaData, queryCaData + (size_t) qLen * 3);
             qChain = Chain(qComplexId, qChainKey);
             tmAligner->initQuery(queryCaData, &queryCaData[qLen], &queryCaData[qLen * 2], NULL, qLen);
             // for each alignment from the query chain
-            for (auto dbChainKey: dbChainKeys) {
+            for (size_t dbIdx = 0; dbIdx < dbChainKeys.size(); dbIdx++) {
+                const unsigned int dbChainKey = dbChainKeys[dbIdx];
                 alignmentLinesMap_t::iterator alnLineIt = alignmentLinesMap.find({qChainKey, dbChainKey});
                 if (alnLineIt == alignmentLinesMap.end()) {
                     continue;
@@ -1197,14 +1239,25 @@ public:
                     continue;
                 }
                 hasBacktrace = true;
-                size_t tCaId = tCaDbr->getId(dbChainKey);
-                char *tCaData = tCaDbr->getData(tCaId, thread_idx);
-                size_t tCaLength = tCaDbr->getEntryLen(tCaId);
                 unsigned int dbLen = dbAlnResult.dbLen;
-                float *targetCaData = tCoords.read(tCaData, dbLen, tCaLength);
+                unsigned int dbPoolId = dbPoolOf[dbIdx];
+                if (dbPoolId == UINT_MAX || dbPool[dbPoolId].len != dbLen) {
+                    size_t tCaId = tCaDbr->getId(dbChainKey);
+                    char *tCaData = tCaDbr->getData(tCaId, thread_idx);
+                    size_t tCaLength = tCaDbr->getEntryLen(tCaId);
+                    float *coords = tCoords.read(tCaData, dbLen, tCaLength);
+                    dbPoolId = (unsigned int) dbPool.size();
+                    dbPool.emplace_back();
+                    dbPool.back().len = dbLen;
+                    dbPool.back().xyz.assign(coords, coords + (size_t) dbLen * 3);
+                    if (dbPoolOf[dbIdx] == UINT_MAX) {
+                        dbPoolOf[dbIdx] = dbPoolId;
+                    }
+                }
+                float *targetCaData = dbPool[dbPoolId].xyz.data();
                 dbChain = Chain(dbComplexId, dbChainKey);
                 TMaligner::TMscoreResult tmResult = tmAligner->computeTMscore(targetCaData, &targetCaData[dbLen], &targetCaData[dbLen * 2], dbLen, dbAlnResult.qStartPos, dbAlnResult.dbStartPos, Matcher::uncompressAlignment(dbAlnResult.backtrace), dbAlnResult.qLen);
-                currAlns.emplace_back(qChain, dbChain, queryCaData, targetCaData, dbAlnResult, tmResult);
+                currAlns.emplace_back(qChain, dbChain, qPoolId, dbPoolId, dbAlnResult, tmResult);
                 alignmentLinesMap.erase(alnLineIt);
             }
         } // for end
@@ -1226,7 +1279,9 @@ public:
         searchResult.qResidueLen = qResLen;
         searchResult.dbResidueLen = dbResLen;
         searchResult.alnVec.swap(currAlns);
-        currAlns.clear();
+        clearAndRelease(currAlns);
+        searchResult.qCa.swap(qPool);
+        searchResult.dbCa.swap(dbPool);
         searchResult.dropInvalid(monomerIncludeMode);
     }
 
@@ -1242,16 +1297,17 @@ public:
         }
 
         Coordinate16 coords;
-        std::vector<std::vector<float> > qCaCache(qChainKeys.size());
+        // pool index == chain index; extra dbPool entries are appended for length mismatches
+        std::vector<CaPool> qPool(qChainKeys.size());
         for (size_t qIdx = 0; qIdx < qChainKeys.size(); qIdx++) {
             size_t qDbId = qCaDbr->getId(qChainKeys[qIdx]);
             char *qCaData = qCaDbr->getData(qDbId, thread_idx);
             size_t qCaLength = qCaDbr->getEntryLen(qDbId);
             float *queryCaData = coords.read(qCaData, qLens[qIdx], qCaLength);
-            qCaCache[qIdx].assign(queryCaData, queryCaData + qLens[qIdx] * 3);
+            qPool[qIdx].len = qLens[qIdx];
+            qPool[qIdx].xyz.assign(queryCaData, queryCaData + (size_t) qLens[qIdx] * 3);
         }
-        std::vector<std::vector<float> > dbCaCache(dbChainKeys.size());
-        std::vector<unsigned int> dbCaLen(dbChainKeys.size(), 0);
+        std::vector<CaPool> dbPool(dbChainKeys.size());
         for (size_t dbIdx = 0; dbIdx < dbChainKeys.size(); dbIdx++) {
             size_t seqId = t3diDbr->sequenceReader->getId(dbChainKeys[dbIdx]);
             size_t tCaId = tCaDbr->getId(dbChainKeys[dbIdx]);
@@ -1262,8 +1318,8 @@ public:
             char *tCaData = tCaDbr->getData(tCaId, thread_idx);
             size_t tCaLength = tCaDbr->getEntryLen(tCaId);
             float *targetCaData = coords.read(tCaData, dbLen, tCaLength);
-            dbCaCache[dbIdx].assign(targetCaData, targetCaData + dbLen * 3);
-            dbCaLen[dbIdx] = dbLen;
+            dbPool[dbIdx].xyz.assign(targetCaData, targetCaData + (size_t) dbLen * 3);
+            dbPool[dbIdx].len = dbLen;
         }
 
         std::vector<unsigned int> taskQIdx;
@@ -1312,13 +1368,13 @@ public:
                 const unsigned int qIdx = taskQIdx[taskIdx];
                 const unsigned int dbIdx = taskDbIdx[taskIdx];
                 const unsigned int dbLen = dbAlnResult.dbLen;
-                if (dbCaCache[dbIdx].empty() || dbCaLen[dbIdx] != dbLen) {
+                if (dbPool[dbIdx].xyz.empty() || dbPool[dbIdx].len != dbLen) {
                     status[taskIdx] = 2;
                     continue;
                 }
                 const unsigned int qLen = qLens[qIdx];
-                float *queryCaData = qCaCache[qIdx].data();
-                float *targetCaData = dbCaCache[dbIdx].data();
+                float *queryCaData = qPool[qIdx].xyz.data();
+                float *targetCaData = dbPool[dbIdx].xyz.data();
                 if (currQIdx != qIdx) {
                     aligner->initQuery(queryCaData, &queryCaData[qLen], &queryCaData[qLen * 2], NULL, qLen);
                     currQIdx = qIdx;
@@ -1326,12 +1382,13 @@ public:
                 TMaligner::TMscoreResult tmResult = aligner->computeTMscore(targetCaData, &targetCaData[dbLen], &targetCaData[dbLen * 2], dbLen, dbAlnResult.qStartPos, dbAlnResult.dbStartPos, Matcher::uncompressAlignment(dbAlnResult.backtrace), dbAlnResult.qLen);
                 Chain qChain(qComplexId, qChainKeys[qIdx]);
                 Chain dbChain(dbComplexId, dbChainKeys[dbIdx]);
-                results[taskIdx] = ChainToChainAln(qChain, dbChain, queryCaData, targetCaData, dbAlnResult, tmResult);
+                results[taskIdx] = ChainToChainAln(qChain, dbChain, qIdx, dbIdx, dbAlnResult, tmResult);
                 status[taskIdx] = 1;
             }
         }
 
         Coordinate16 tCoords;
+        currAlns.reserve(taskCount);
         size_t serialQIdx = SIZE_MAX;
         for (size_t taskIdx = 0; taskIdx < taskCount; taskIdx++) {
             if (status[taskIdx] == 1) {
@@ -1341,7 +1398,7 @@ public:
                 const unsigned int qIdx = taskQIdx[taskIdx];
                 const unsigned int dbChainKey = dbChainKeys[taskDbIdx[taskIdx]];
                 const unsigned int qLen = qLens[qIdx];
-                float *queryCaData = qCaCache[qIdx].data();
+                float *queryCaData = qPool[qIdx].xyz.data();
                 if (serialQIdx != qIdx) {
                     tmAligner->initQuery(queryCaData, &queryCaData[qLen], &queryCaData[qLen * 2], NULL, qLen);
                     serialQIdx = qIdx;
@@ -1350,11 +1407,16 @@ public:
                 char *tCaData = tCaDbr->getData(tCaId, thread_idx);
                 size_t tCaLength = tCaDbr->getEntryLen(tCaId);
                 unsigned int dbLen = dbAlnResult.dbLen;
-                float *targetCaData = tCoords.read(tCaData, dbLen, tCaLength);
+                float *coordsRead = tCoords.read(tCaData, dbLen, tCaLength);
+                const unsigned int dbPoolId = (unsigned int) dbPool.size();
+                dbPool.emplace_back();
+                dbPool.back().len = dbLen;
+                dbPool.back().xyz.assign(coordsRead, coordsRead + (size_t) dbLen * 3);
+                float *targetCaData = dbPool.back().xyz.data();
                 TMaligner::TMscoreResult tmResult = tmAligner->computeTMscore(targetCaData, &targetCaData[dbLen], &targetCaData[dbLen * 2], dbLen, dbAlnResult.qStartPos, dbAlnResult.dbStartPos, Matcher::uncompressAlignment(dbAlnResult.backtrace), dbAlnResult.qLen);
                 Chain qChain(qComplexId, qChainKeys[qIdx]);
                 Chain dbChain(dbComplexId, dbChainKey);
-                currAlns.emplace_back(qChain, dbChain, queryCaData, targetCaData, dbAlnResult, tmResult);
+                currAlns.emplace_back(qChain, dbChain, qIdx, dbPoolId, dbAlnResult, tmResult);
             }
         }
         std::vector<ChainToChainAln>().swap(results);
@@ -1375,7 +1437,9 @@ public:
         searchResult.qResidueLen = qResLen;
         searchResult.dbResidueLen = dbResLen;
         searchResult.alnVec.swap(currAlns);
-        currAlns.clear();
+        clearAndRelease(currAlns);
+        searchResult.qCa.swap(qPool);
+        searchResult.dbCa.swap(dbPool);
         searchResult.dropInvalid(monomerIncludeMode);
     }
 
@@ -1402,7 +1466,7 @@ public:
     static void buildAssignment(SearchResult &searchResult, const cluster_t &mapping, Assignment &assignment) {
         assignment = Assignment(searchResult.qResidueLen, searchResult.dbResidueLen);
         for (auto alnIdx : mapping) {
-            assignment.appendChainToChainAln(searchResult.alnVec[alnIdx]);
+            assignment.appendChainToChainAln(searchResult, searchResult.alnVec[alnIdx]);
         }
     }
 
@@ -1425,7 +1489,7 @@ public:
         for (auto &cluster : finalClusters) {
             Assignment assignment(searchResult.qResidueLen, searchResult.dbResidueLen);
             for (auto alnIdx : cluster) {
-                assignment.appendChainToChainAln(searchResult.alnVec[alnIdx]);
+                assignment.appendChainToChainAln(searchResult, searchResult.alnVec[alnIdx]);
             }
             // matches==0 ? skip
             if (!assignment.getTmScore(*tmAligner)) {

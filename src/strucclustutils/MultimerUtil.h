@@ -33,37 +33,36 @@ struct Chain {
     Chain(unsigned int complexId, unsigned int chainKey) : complexId(complexId), chainKey(chainKey) {}
     unsigned int complexId;
     unsigned int chainKey;
-    std::vector<float> caVecX;
-    std::vector<float> caVecY;
-    std::vector<float> caVecZ;
 };
 
 struct ChainToChainAln {
     ChainToChainAln() {}
-    ChainToChainAln(Chain &queryChain, Chain &targetChain, float *qCaData, float *dbCaData, Matcher::result_t &alnResult, TMaligner::TMscoreResult &tmResult) : qChain(queryChain), dbChain(targetChain), tmScore((float)tmResult.tmscore) {
+    // Coordinates are not copied per alignment: qPool/dbPool index per-chain coordinate
+    // blocks kept once per complex pair, and runs holds (qPos, dbPos, length) triples
+    // of consecutive matched residues taken from the backtrace.
+    ChainToChainAln(const Chain &queryChain, const Chain &targetChain, unsigned int qPool, unsigned int dbPool, Matcher::result_t &alnResult, TMaligner::TMscoreResult &tmResult) : qChain(queryChain), dbChain(targetChain), qPool(qPool), dbPool(dbPool), tmScore((float)tmResult.tmscore) {
         alnLength = alnResult.alnLength;
         qLen = alnResult.qLen;
         dbLen = alnResult.dbLen;
         matches = 0;
         unsigned int qPos = alnResult.qStartPos;
         unsigned int dbPos = alnResult.dbStartPos;
-        unsigned int qXPos = 0;
-        unsigned int qYPos = alnResult.qLen;
-        unsigned int qZPos = alnResult.qLen * 2;
-        unsigned int dbXPos = 0;
-        unsigned int dbYPos = alnResult.dbLen;
-        unsigned int dbZPos = alnResult.dbLen * 2;
         for (char cigar : alnResult.backtrace) {
             switch (cigar) {
-                case 'M':
+                case 'M': {
                     matches++;
-                    qChain.caVecX.emplace_back(qCaData[qXPos + qPos]);
-                    qChain.caVecY.emplace_back(qCaData[qYPos + qPos]);
-                    qChain.caVecZ.emplace_back(qCaData[qZPos + qPos++]);
-                    dbChain.caVecX.emplace_back(dbCaData[dbXPos + dbPos]);
-                    dbChain.caVecY.emplace_back(dbCaData[dbYPos + dbPos]);
-                    dbChain.caVecZ.emplace_back(dbCaData[dbZPos + dbPos++]);
+                    const size_t r = runs.size();
+                    if (r >= 3 && runs[r - 3] + runs[r - 1] == qPos && runs[r - 2] + runs[r - 1] == dbPos) {
+                        runs[r - 1]++;
+                    } else {
+                        runs.push_back(qPos);
+                        runs.push_back(dbPos);
+                        runs.push_back(1);
+                    }
+                    qPos++;
+                    dbPos++;
                     break;
+                }
                 case 'I':
                     qPos++;
                     break;
@@ -72,6 +71,7 @@ struct ChainToChainAln {
                     break;
             }
         }
+        runs.shrink_to_fit();
         char buffer[4096];
         label = INITIALIZED_LABEL;
         superposition[0] = tmResult.u[0][0];
@@ -92,6 +92,9 @@ struct ChainToChainAln {
 
     Chain qChain;
     Chain dbChain;
+    unsigned int qPool;
+    unsigned int dbPool;
+    std::vector<unsigned int> runs;
     unsigned int matches;
     unsigned int alnLength;
     unsigned int qLen;
@@ -110,12 +113,7 @@ struct ChainToChainAln {
     }
 
     void free() {
-        qChain.caVecX.clear();
-        qChain.caVecY.clear();
-        qChain.caVecZ.clear();
-        dbChain.caVecX.clear();
-        dbChain.caVecY.clear();
-        dbChain.caVecZ.clear();
+        std::vector<unsigned int>().swap(runs);
         resultToWrite.clear();
     }
 };
