@@ -37,6 +37,103 @@ fake_pref() {
     awk 'BEGIN { printf("%c%c%c%c",7,0,0,0); exit; }' > "${RES}.dbtype"
 }
 
+binned_pass () {
+    PASS="$1"
+    PASS_KEYS="$2"
+    PASS_PAR="$(echo "$3" | sed "s/-k 0 /-k ${BIN_K} /")"
+    BOTH="$4"
+    if notExists "${BINS}/${PASS}.dbtype"; then
+        MERGE=""
+        while read -r B FROM TO MINLEN MAXLEN; do
+            if notExists "${BINS}/${PASS}_${B}.dbtype"; then
+                if [ "${BOTH}" != "1" ]; then
+                    MINLEN="${FROM}"
+                fi
+                awk -v from="$FROM" -v to="$TO" '$3 - 2 > to { exit } $3 - 2 >= from { print $1 }' \
+                    "${PASS_KEYS}" | sort -n > "${BINS}/q.keys"
+                if [ ! -s "${BINS}/q.keys" ]; then
+                    continue
+                fi
+                awk -v from="$MINLEN" -v to="$MAXLEN" '$3 - 2 > to { exit } $3 - 2 >= from { print $1 }' \
+                    "${BINS}/by_len" | sort -n > "${BINS}/t.keys"
+                # shellcheck disable=SC2086
+                "$MMSEQS" createsubdb "${BINS}/q.keys" "${BIN_DB}" "${BINS}/q" ${CREATESUBDB_PAR} \
+                    < /dev/null || fail "createsubdb of a length bin died"
+                # shellcheck disable=SC2086
+                "$MMSEQS" createsubdb "${BINS}/t.keys" "${BIN_DB}" "${BINS}/t" ${CREATESUBDB_PAR} \
+                    < /dev/null || fail "createsubdb of a length bin died"
+                # shellcheck disable=SC2086
+                $RUNNER "$MMSEQS" prefilter "${BINS}/q" "${BINS}/t" "${BINS}/${PASS}_${B}" ${PASS_PAR} \
+                    < /dev/null || fail "Prefilter of a length bin died"
+            fi
+            MERGE="${MERGE} ${BINS}/${PASS}_${B}"
+        done < "${BINS}/bins.tsv"
+        if [ -z "${MERGE}" ]; then
+            return
+        fi
+        # shellcheck disable=SC2086
+        "$MMSEQS" mergedbs "${BIN_DB}" "${BINS}/${PASS}" ${MERGE} ${VERBOSITY_PAR} || fail "mergedbs died"
+        if [ -n "${REMOVE_TMP}" ]; then
+            for DB in ${MERGE}; do
+                # shellcheck disable=SC2086
+                "$MMSEQS" rmdb "${DB}" ${VERBOSITY_PAR}
+            done
+        fi
+    fi
+    if notExists "${BINS}/${PASS}_rev.dbtype"; then
+        # shellcheck disable=SC2086
+        "$MMSEQS" swapdb "${BINS}/${PASS}" "${BINS}/${PASS}_rev" ${THREADS_PAR} || fail "swapdb died"
+    fi
+    PASSES="${PASSES} ${BINS}/${PASS} ${BINS}/${PASS}_rev"
+}
+
+binned_prefilter () {
+    BIN_DB="$1"
+    BIN_OUT="$2"
+    BINS="${BIN_OUT}_bins"
+    PASSES=""
+    mkdir -p "${BINS}"
+    if notExists "${BINS}/bins.tsv"; then
+        sort -k3,3n -k1,1n "${BIN_DB}.index" > "${BINS}/by_len"
+        awk -v n=20 -v ratio="${MIN_LEN_RATIO}" '
+            NR == FNR { total += $3 - 2; next }
+            {
+                len = $3 - 2
+                bin = int(acc * n / total)
+                if (FNR == 1) { from = len; last = bin }
+                else if (bin != last && len != prev) { out(); from = len; last = bin }
+                acc += len
+                prev = len
+            }
+            END { out() }
+            function out() { printf("%d\t%d\t%d\t%d\t%d\n", id++, from, prev, from * ratio, (ratio > 0 ? prev / ratio : 1000000000)) }
+        ' "${BINS}/by_len" "${BINS}/by_len" > "${BINS}/bins.tsv.tmp"
+        mv -f -- "${BINS}/bins.tsv.tmp" "${BINS}/bins.tsv"
+    fi
+    BIN_K="$(awk '{ s += $3 - 2 } END { print ((s >= 3350000000) ? 7 : 6) }' "${BIN_DB}.index")"
+    binned_pass fast "${BINS}/by_len" "${PREFILTER_FAST_PAR}" 0
+    if notExists "${BINS}/few_by_len"; then
+        FIRST="${BINS}/fast"
+        if [ ! -f "${FIRST}" ]; then
+            FIRST="${BINS}/fast.0"
+        fi
+        LINE_BYTES="$(head -n 1000000 "${FIRST}" | awk '{ b += length($0) + 1 } END { print b / NR }')"
+        awk -v min=200 -v bytes="${LINE_BYTES}" '
+            FILENAME != ARGV[3] { size[$1] += $3 - 1; next }
+            size[$1] < min * bytes { print }
+        ' "${BINS}/fast.index" "${BINS}/fast_rev.index" "${BINS}/by_len" > "${BINS}/few_by_len.tmp"
+        mv -f -- "${BINS}/few_by_len.tmp" "${BINS}/few_by_len"
+    fi
+    echo "$(wc -l < "${BINS}/few_by_len") of $(wc -l < "${BINS}/by_len") chains are searched again at the full sensitivity"
+    binned_pass few "${BINS}/few_by_len" "${PREFILTER_PAR}" 1
+    # shellcheck disable=SC2086
+    "$MMSEQS" mergedbs "${BIN_DB}" "${BIN_OUT}" ${PASSES} ${VERBOSITY_PAR} \
+        || fail "mergedbs died"
+    if [ -n "${REMOVE_TMP}" ]; then
+        rm -rf -- "${BIN_OUT}_bins"
+    fi
+}
+
 # Near identical chains have near identical hit lists
 PREF_IN="${INPUT}_ss"
 PREF_TARGET="${INPUT}_ss${INDEXEXT}"
@@ -65,9 +162,7 @@ if notExists "${TMP_PATH}/pref.dbtype"; then
         $RUNNER "$MMSEQS" ungappedprefilter "${PREF_IN}" "${PREF_TARGET}" "${TMP_PATH}/pref" ${UNGAPPEDPREFILTER_PAR} \
             || fail "Ungapped prefilter matching step died"
     else
-        # shellcheck disable=SC2086
-        $RUNNER "$MMSEQS" prefilter "${PREF_IN}" "${PREF_TARGET}" "${TMP_PATH}/pref" ${PREFILTER0_PAR} \
-            || fail "Kmer matching step died"
+        binned_prefilter "${PREF_IN}" "${TMP_PATH}/pref"
     fi
 fi
 
@@ -133,9 +228,8 @@ fi
 
 R=0
 
-# Second prefilter, over the representatives of round 0 only.
-# Round 0 is allowed to be cheap and therefore lossy.
-if [ "$PREFMODE" != "EXHAUSTIVE" ]; then
+# Second ungapped prefilter, over the representatives of round 0 only.
+if [ "$PREFMODE" = "UNGAPPED" ]; then
     if notExists "${TMP_PATH}/rep_ss.dbtype"; then
         awk '{ print $1 }' "${TMP_PATH}/clu_0.index" | sort -n > "${TMP_PATH}/rep_mult.keys"
         awk 'NR == FNR { r[$1]; next } ($3 in r) { print $1 }' \
@@ -145,16 +239,10 @@ if [ "$PREFMODE" != "EXHAUSTIVE" ]; then
             ${CREATESUBDB_PAR} || fail "createsubdb of the representative chains died"
     fi
     if notExists "${TMP_PATH}/pref2.dbtype"; then
-        if [ "$PREFMODE" = "UNGAPPED" ]; then
-            # shellcheck disable=SC2086
-            $RUNNER "$MMSEQS" ungappedprefilter "${TMP_PATH}/rep_ss" "${TMP_PATH}/rep_ss" \
-                "${TMP_PATH}/pref2" ${UNGAPPEDPREFILTER_PAR} \
-                || fail "Ungapped prefilter over the representatives died"
-        else
-            # shellcheck disable=SC2086
-            $RUNNER "$MMSEQS" prefilter "${TMP_PATH}/rep_ss" "${TMP_PATH}/rep_ss" "${TMP_PATH}/pref2" \
-                ${PREFILTER_PAR} || fail "Prefilter over the representatives died"
-        fi
+        # shellcheck disable=SC2086
+        $RUNNER "$MMSEQS" ungappedprefilter "${TMP_PATH}/rep_ss" "${TMP_PATH}/rep_ss" \
+            "${TMP_PATH}/pref2" ${UNGAPPEDPREFILTER_PAR} \
+            || fail "Ungapped prefilter over the representatives died"
     fi
     if notExists "${TMP_PATH}/multimer_pref_1.dbtype"; then
         # shellcheck disable=SC2086

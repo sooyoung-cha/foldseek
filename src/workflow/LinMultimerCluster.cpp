@@ -11,7 +11,7 @@
 
 void setLinMultimerClusterDefaults(LocalParameters *p) {
     p->kmerSize = 0;
-    p->sensitivity = 6.0;
+    p->sensitivity = 7.0;
     p->round0Sensitivity = 4.0;
     p->groupPrefilter = 1;
     p->maxResListLen = 1000;
@@ -74,13 +74,18 @@ int linmultimercluster(int argc, const char **argv, const Command &command) {
     float origCovThr = par.covThr;
     par.covThr = 0.0;
     par.compBiasCorrectionScale = 0.15;
+    bool origIncludeIdentity = par.includeIdentity;
+    par.includeIdentity = true;
+    cmd.addVariable("PREFILTER_PAR", par.createParameterString(par.prefilter).c_str());
     float origSens = par.sensitivity;
     if (par.round0Sensitivity > 0.0f) {
         par.sensitivity = par.round0Sensitivity;
     }
-    cmd.addVariable("PREFILTER0_PAR", par.createParameterString(par.prefilter).c_str());
+    cmd.addVariable("PREFILTER_FAST_PAR", par.createParameterString(par.prefilter).c_str());
     par.sensitivity = origSens;
-    cmd.addVariable("PREFILTER_PAR", par.createParameterString(par.prefilter).c_str());
+    par.includeIdentity = origIncludeIdentity;
+    cmd.addVariable("MIN_LEN_RATIO", SSTR(std::max(par.filtChainTmThr - 0.05f, 0.0f)).c_str());
+    cmd.addVariable("THREADS_PAR", par.createParameterString(par.onlythreads).c_str());
     double origPrefEvalThr = par.evalThr;
     par.evalThr = std::numeric_limits<double>::max();
     cmd.addVariable("UNGAPPEDPREFILTER_PAR", par.createParameterString(par.ungappedprefilter).c_str());
@@ -125,12 +130,14 @@ int linmultimercluster(int argc, const char **argv, const Command &command) {
         float origSeqId = par.seqIdThr, origCov = par.covThr;
         int origCovMode = par.covMode, origSetMode = par.clusteringSetMode;
         int origSpaced = par.spacedKmer;
+        int origKmerSize = par.kmerSize;
         int origClustMode = par.clusteringMode;
         double origE = par.evalThr;
         par.clusteringSetMode = 0;
         par.clusteringMode = Parameters::SET_COVER;
         par.evalThr = 0.001;
         par.spacedKmer = 0;
+        par.kmerSize = 0;
         par.seqIdThr = par.groupMinSeqId;
         par.covThr = 0.8;
         par.covMode = Parameters::COV_MODE_BIDIRECTIONAL;
@@ -142,6 +149,7 @@ int linmultimercluster(int argc, const char **argv, const Command &command) {
         par.seqIdThr = origSeqId; par.covThr = origCov; par.covMode = origCovMode;
         par.clusteringSetMode = origSetMode; par.evalThr = origE;
         par.spacedKmer = origSpaced;
+        par.kmerSize = origKmerSize;
         par.clusteringMode = origClustMode;
     }
     cmd.addVariable("RUNNER", par.runner.c_str());
