@@ -84,7 +84,8 @@ int linmultimercluster(int argc, const char **argv, const Command &command) {
     cmd.addVariable("PREFILTER_FAST_PAR", par.createParameterString(par.prefilter).c_str());
     par.sensitivity = origSens;
     par.includeIdentity = origIncludeIdentity;
-    cmd.addVariable("MIN_LEN_RATIO", SSTR(std::max(par.filtChainTmThr - 0.05f, 0.0f)).c_str());
+    const float minLenRatio = (par.covMode == Parameters::COV_MODE_BIDIRECTIONAL) ? par.filtChainTmThr - 0.05f : 0.0f;
+    cmd.addVariable("MIN_LEN_RATIO", SSTR(std::max(minLenRatio, 0.0f)).c_str());
     cmd.addVariable("THREADS_PAR", par.createParameterString(par.onlythreads).c_str());
     double origPrefEvalThr = par.evalThr;
     par.evalThr = std::numeric_limits<double>::max();

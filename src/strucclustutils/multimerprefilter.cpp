@@ -193,7 +193,7 @@ int multimerprefilter(int argc, const char **argv, const Command &command) {
     const size_t topK = (size_t) par.multimerPrefilterTopk;
     const size_t nbrCap = (size_t) par.maxResListLen;
     // min(qTM, tTM) >= chainTmThr is impossible below this length ratio
-    const float minLenRatio = par.filtChainTmThr;
+    const float minLenRatio = (par.covMode == Parameters::COV_MODE_BIDIRECTIONAL) ? par.filtChainTmThr : 0.0f;
     if (minScore > 0) {
         Debug(Debug::INFO) << "Keeping unmatched multimer pairs at chain hit score "
                            << minScore << " or better\n";

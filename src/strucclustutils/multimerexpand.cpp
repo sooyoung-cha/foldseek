@@ -82,10 +82,13 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
         }
     }
     const size_t topK = (size_t) par.multimerExpandTopk;
+    const bool bidirectional = par.covMode == Parameters::COV_MODE_BIDIRECTIONAL;
+    const float minLenRatio = par.filtChainTmThr;
     Debug(Debug::INFO) << "Expanding every multimer to its neighbours' cluster centres, "
                        << centreCount << " multimers clustered\n";
 
     std::vector<std::vector<unsigned int> > doneCx(complexIds.size());
+    std::vector<std::vector<unsigned int> > chainLengths(complexIds.size());
 #pragma omp parallel
     {
         unsigned int thread_idx = 0;
@@ -116,10 +119,34 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
                 }
             }
             SORT_SERIAL(cx.begin(), cx.end());
-            doneCx[indexOf(qComplexId)].assign(cx.begin(), std::unique(cx.begin(), cx.end()));
+            const size_t qIdx = indexOf(qComplexId);
+            doneCx[qIdx].assign(cx.begin(), std::unique(cx.begin(), cx.end()));
+            if (bidirectional) {
+                std::vector<unsigned int> &lengths = chainLengths[qIdx];
+                lengths.reserve(qChainKeys.size());
+                for (size_t i = 0; i < qChainKeys.size(); i++) {
+                    const size_t sId = qDbr.sequenceReader->getId(qChainKeys[i]);
+                    lengths.push_back(sId == DB_ENTRY_NOT_FOUND ? 0 : qDbr.sequenceReader->getSeqLen(sId));
+                }
+                SORT_SERIAL(lengths.begin(), lengths.end());
+            }
         }
     }
     doneDbr.close();
+
+    auto lengthRatio = [&chainLengths](size_t a, size_t b) {
+        const std::vector<unsigned int> &x = chainLengths[a];
+        const std::vector<unsigned int> &y = chainLengths[b];
+        if (x.size() != y.size()) {
+            return -1.0f;
+        }
+        float ratio = 1.0f;
+        for (size_t i = 0; i < x.size(); i++) {
+            const float longer = (float) std::max(x[i], y[i]);
+            ratio = std::min(ratio, longer > 0.0f ? (float) std::min(x[i], y[i]) / longer : 0.0f);
+        }
+        return ratio;
+    };
 
     size_t idleCount = 0;
     Debug::Progress progress(qComplexIndices.size());
@@ -130,7 +157,7 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
         thread_idx = static_cast<unsigned int>(omp_get_thread_num());
 #endif
         std::vector<std::pair<unsigned int, int> > candidates;
-        std::vector<std::pair<int, unsigned int> > ranked;
+        std::vector<std::pair<float, unsigned int> > ranked;
         resultToWrite_t result;
 #pragma omp for schedule(dynamic, 1)
         for (size_t qCompIdx = 0; qCompIdx < qComplexIndices.size(); qCompIdx++) {
@@ -184,7 +211,15 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
                 if (c > 0 && candidates[c].first == candidates[c - 1].first) {
                     continue;
                 }
-                ranked.emplace_back(-candidates[c].second, candidates[c].first);
+                float score = (float) candidates[c].second;
+                if (bidirectional) {
+                    const float ratio = lengthRatio(qIdx, indexOf(candidates[c].first));
+                    if (ratio < minLenRatio) {
+                        continue;
+                    }
+                    score *= ratio;
+                }
+                ranked.emplace_back(-score, candidates[c].first);
             }
             if (topK > 0) {
                 SORT_SERIAL(ranked.begin(), ranked.end());
@@ -193,8 +228,9 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
 
             size_t limit = topK;
             if (idleTopK > 0) {
+                const bool member = qCentre != qComplexId;
                 bool accepted = false;
-                for (size_t i = 0; i < qChainKeys.size() && accepted == false; i++) {
+                for (size_t i = 0; member == false && i < qChainKeys.size() && accepted == false; i++) {
                     const size_t rId = prevResDbr.getId(qChainKeys[i]);
                     accepted = rId != DB_ENTRY_NOT_FOUND && prevResDbr.getEntryLen(rId) > 1;
                 }
@@ -211,7 +247,7 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
                     continue;
                 }
                 const std::vector<unsigned int> &tDoneCx = doneCx[indexOf(tCx)];
-                if (std::binary_search(tDoneCx.begin(), tDoneCx.end(), qComplexId)) {
+                if (bidirectional && std::binary_search(tDoneCx.begin(), tDoneCx.end(), qComplexId)) {
                     continue;
                 }
                 const std::vector<unsigned int> &tChainKeys = complexIdToChainKeysMap.at(tCx);
@@ -232,7 +268,7 @@ int multimerexpand(int argc, const char **argv, const Command &command) {
         }
     }
     if (idleTopK > 0) {
-        Debug(Debug::INFO) << idleCount << " multimers had nothing accepted in the previous round, kept to "
+        Debug(Debug::INFO) << idleCount << " multimers are cluster members or had nothing accepted in the previous round, kept to "
                            << idleTopK << " candidates\n";
         prevResDbr.close();
     }
