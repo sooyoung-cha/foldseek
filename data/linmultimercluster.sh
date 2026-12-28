@@ -266,7 +266,7 @@ if notExists "${TMP_PATH}/nbr.dbtype"; then
 fi
 
 I=0
-while [ "${I}" -lt "${EXPAND_ROUNDS}" ]; do
+while true; do
     I="$((I+1))"
     PREV="${R}"
     R="$((R+1))"
@@ -283,7 +283,7 @@ while [ "${I}" -lt "${EXPAND_ROUNDS}" ]; do
     round "${R}"
     BEFORE="$(awk 'END { print NR }' "${TMP_PATH}/clu_${PREV}.index")"
     AFTER="$(awk 'END { print NR }' "${TMP_PATH}/clu_${R}.index")"
-    if [ "$(((BEFORE - AFTER) * 10000))" -lt "$((BEFORE * 75))" ]; then
+    if [ "$(((BEFORE - AFTER) * 10000))" -le "$((BEFORE * 75))" ]; then
         break
     fi
 done

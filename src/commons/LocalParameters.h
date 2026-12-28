@@ -219,7 +219,6 @@ public:
     PARAMETER(PARAM_MULTIMER_PREFILTER_TOPK)
     PARAMETER(PARAM_MULTIMER_EXPAND_TOPK)
     PARAMETER(PARAM_MULTIMER_EXPAND_IDLE_TOPK)
-    PARAMETER(PARAM_MULTIMER_EXPAND_ROUNDS)
     PARAMETER(PARAM_ROUND0_SENSITIVITY)
     PARAMETER(PARAM_CHAIN_GROUPS)
     PARAMETER(PARAM_GROUP_PREFILTER)
@@ -266,7 +265,6 @@ public:
     int multimerPrefilterTopk;
     int multimerExpandTopk;
     int multimerExpandIdleTopk;
-    int multimerExpandRounds;
     float round0Sensitivity;
     std::string chainGroups;
     int groupPrefilter;
