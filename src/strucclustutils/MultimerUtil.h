@@ -34,6 +34,8 @@ struct RigidTransform {
 struct ChainToChainAln {
     // alignment record in the alignment database
     const char *line = nullptr;
+    // position of the record in the alignment database, the first of duplicate pairs is kept
+    unsigned int lineIdx = 0;
     // the (qPos, dbPos, length) triples of consecutive matches are matchRuns[runPool][runStart, runStart + runCount)
     size_t runStart = 0;
     unsigned int runCount = 0;
