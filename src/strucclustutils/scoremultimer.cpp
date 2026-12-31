@@ -165,32 +165,23 @@ static LDDTCalculator::LDDTScoreResult computeUngappedLddtSparse(unsigned int le
     return LDDTCalculator::LDDTScoreResult(reduceScore.data(), len);
 }
 
-// Alignment records are read up to this length
-const size_t MAX_ALN_LINE_LEN = 1024;
-
-static Matcher::result_t parseAlignmentLine(const char *line) {
-    char lineBuffer[MAX_ALN_LINE_LEN];
-    Util::getLine(line, SIZE_MAX, lineBuffer, MAX_ALN_LINE_LEN);
-    return Matcher::parseAlignmentRecord(lineBuffer);
-}
-
 // compute complex tm score
 // carrying final output lines
 struct Assignment {
     Assignment() {}
-    Assignment(unsigned int qLength, unsigned int dbLength): qResidueLength(qLength), dbResidueLength(dbLength), matches(0) {}
-    unsigned int qResidueLength;
-    unsigned int dbResidueLength;
-    unsigned int matches;
+    Assignment(unsigned int qLength, unsigned int dbLength): qResidueLength(qLength), dbResidueLength(dbLength) {}
+    unsigned int qResidueLength = 0;
+    unsigned int dbResidueLength = 0;
+    unsigned int matches = 0;
     std::vector<float> qCaXVec;
     std::vector<float> qCaYVec;
     std::vector<float> qCaZVec;
     std::vector<float> dbCaXVec;
     std::vector<float> dbCaYVec;
     std::vector<float> dbCaZVec;
-    std::vector<unsigned int> matchLenVec; 
-    double qTmScore;
-    double dbTmScore;
+    std::vector<unsigned int> matchLenVec;
+    double qTmScore = 0.0;
+    double dbTmScore = 0.0;
     std::string tString;
     std::string uString;
     std::string backtrace;
@@ -198,7 +189,7 @@ struct Assignment {
     TMaligner::TMscoreResult tmResult;
     std::vector<resultToWriteWithKey_t> chainToChainResults;
     resultToWrite_t filterResult;
-    unsigned int assignmentId;
+    unsigned int assignmentId = 0;
     // set by the filter
     bool filterPassed = false;
     unsigned int filterTComplexId = 0;
@@ -813,21 +804,25 @@ public:
             return std::lower_bound(dbKeyToIdx.begin(), dbKeyToIdx.end(), std::make_pair(dbChainKey, 0u))->second;
         };
         // read the coordinates of every aligned chain once
+        const size_t lineNum = end - begin;
         searchResult.qCa.resize(qChainKeys.size());
         searchResult.dbCa.resize(dbChainKeys.size());
-        for (const AlnLine *line = begin; line != end; ++line) {
-            CaPool &qCa = searchResult.qCa[line->qIdx];
-            CaPool &dbCa = searchResult.dbCa[getDbIdx(line->dbChainKey)];
+        std::vector<unsigned int> dbIdx(lineNum);
+        for (size_t i = 0; i < lineNum; i++) {
+            const AlnLine &line = begin[i];
+            dbIdx[i] = getDbIdx(line.dbChainKey);
+            CaPool &qCa = searchResult.qCa[line.qIdx];
+            CaPool &dbCa = searchResult.dbCa[dbIdx[i]];
             if (qCa.xyz.empty()) {
-                readCa(qCaDbr, qChainKeys[line->qIdx], parseAlignmentLine(line->line).qLen, qCa);
+                readCa(qCaDbr, qChainKeys[line.qIdx], getChainLen(q3diDbr, qChainKeys[line.qIdx]), qCa);
             }
             if (dbCa.xyz.empty()) {
-                readCa(tCaDbr, line->dbChainKey, parseAlignmentLine(line->line).dbLen, dbCa);
+                readCa(tCaDbr, line.dbChainKey, getChainLen(t3diDbr, line.dbChainKey), dbCa);
             }
         }
 
         std::vector<ChainToChainAln> &alns = searchResult.alnVec;
-        alns.resize(end - begin);
+        alns.resize(lineNum);
         const int extra = claimSpareThreads((int) std::min((size_t) threads, alns.size()) - 1);
         prepareAligners(1 + extra);
         if (searchResult.matchRuns.size() < (size_t) (1 + extra)) {
@@ -843,11 +838,11 @@ public:
             std::vector<unsigned int> &runs = searchResult.matchRuns[workerIdx];
             unsigned int currQIdx = UINT_MAX;
 #pragma omp for schedule(dynamic, 16)
-            for (size_t i = 0; i < alns.size(); i++) {
+            for (size_t i = 0; i < lineNum; i++) {
                 const AlnLine &line = begin[i];
                 ChainToChainAln &aln = alns[i];
                 aln.matches = 0;
-                const Matcher::result_t res = parseAlignmentLine(line.line);
+                const Matcher::result_t res = Matcher::parseAlignmentRecord(line.line);
                 // alignments without a backtrace can not be used
                 if (res.backtrace.empty()) {
                     continue;
@@ -856,7 +851,7 @@ public:
                 aln.qChainKey = qChainKeys[line.qIdx];
                 aln.dbChainKey = line.dbChainKey;
                 aln.qPool = line.qIdx;
-                aln.dbPool = getDbIdx(line.dbChainKey);
+                aln.dbPool = dbIdx[i];
                 aln.label = INITIALIZED_LABEL;
                 float *qCa = searchResult.qCa[aln.qPool].xyz.data();
                 float *dbCa = searchResult.dbCa[aln.dbPool].xyz.data();
@@ -972,6 +967,12 @@ private:
         while (aligners.size() < count) {
             aligners.emplace_back(new TMaligner(alignerLen, false, true, false));
         }
+    }
+
+    static unsigned int getChainLen(IndexReader *dbr, unsigned int chainKey) {
+        const unsigned int id = dbr->sequenceReader->getId(chainKey);
+        // Not accessible
+        return id == NOT_AVAILABLE_CHAIN_KEY ? 0 : dbr->sequenceReader->getSeqLen(id);
     }
 
     static unsigned int getResidueLength(IndexReader *dbr, const std::vector<unsigned int> &chainKeys) {
