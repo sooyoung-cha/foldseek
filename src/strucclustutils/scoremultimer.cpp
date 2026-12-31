@@ -6,18 +6,18 @@
 #include "StructureUtil.h"
 #include "Coordinate16.h"
 #include "MultimerUtil.h"
-#include "set"
-#include "unordered_set"
-#include "tmalign/basic_fun.h"
-#include "FileUtil.h"
-#include "LDDT.h"
 #include <map>
+#include <set>
+#include <unordered_set>
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <memory>
 #include <cstdint>
 #include <unordered_map>
+#include "tmalign/basic_fun.h"
+#include "FileUtil.h"
+#include "LDDT.h"
 
 #ifdef OPENMP
 #include <omp.h>
@@ -44,8 +44,8 @@ static void clearAndRelease(std::vector<T> &v) {
 struct SearchResult {
     std::vector<unsigned int> qChainKeys;
     std::vector<unsigned int> dbChainKeys;
-    unsigned int qResidueLen;
-    unsigned int dbResidueLen;
+    unsigned int qResidueLen = 0;
+    unsigned int dbResidueLen = 0;
     std::vector<ChainToChainAln> alnVec;
     std::vector<CaPool> qCa;
     std::vector<CaPool> dbCa;
@@ -85,10 +85,12 @@ struct SearchResult {
         for (size_t i = 0; i < matchRuns.size(); i++) {
             clearAndRelease(matchRuns[i]);
         }
-        qCa.clear();
-        dbCa.clear();
-        qChainKeys.clear();
-        dbChainKeys.clear();
+        clearAndRelease(qCa);
+        clearAndRelease(dbCa);
+        clearAndRelease(qChainKeys);
+        clearAndRelease(dbChainKeys);
+        qResidueLen = 0;
+        dbResidueLen = 0;
     }
 };
 
@@ -221,9 +223,10 @@ struct Assignment {
         }
         matches += aln.matches;
         matchLenVec.push_back(aln.matches);
-        char buffer[4096];
-        const size_t len = Matcher::resultToBuffer(buffer, parseAlignmentLine(aln.line), true, true, false);
-        chainToChainResults.emplace_back(aln.qChainKey, std::string(buffer, len - 1));
+        const Matcher::result_t res = Matcher::parseAlignmentRecord(aln.line);
+        std::vector<char> buffer(std::max<size_t>(4096, 2 * res.backtrace.size() + 1024));
+        const size_t len = Matcher::resultToBuffer(buffer.data(), res, true, true, false);
+        chainToChainResults.emplace_back(aln.qChainKey, std::string(buffer.data(), len - 1));
     }
 
     // the coordinates are only needed until the assignment is scored and filtered
@@ -344,7 +347,7 @@ private:
     std::unordered_map<unsigned int, size_t> keyToIdx;
     std::vector<resultToWrite_t> results;
     std::vector<size_t> lastSeen;
-    size_t stamp;
+    size_t stamp = 0;
     std::string suffix;
 };
 
@@ -697,9 +700,9 @@ public:
 
     void clear() {
         clearAndRelease(lines);
-        slots.clear();
-        starts.clear();
-        decompressed.clear();
+        clearAndRelease(slots);
+        clearAndRelease(starts);
+        clearAndRelease(decompressed);
     }
 
     bool empty() const {
@@ -1405,67 +1408,6 @@ private:
 };
 
 
-static void getlookupInfo(
-        IndexReader* dbr,
-        const std::string &file,
-        std::map<unsigned int, unsigned int> &chainKeyToComplexIdLookup,
-        std::map<unsigned int, std::vector<unsigned int>> &complexIdToChainKeysLookup,
-        std::vector<unsigned int> &complexIdVec,
-        std::map<unsigned int, std::string> &chainKeyToChainNameMap
-) {
-    if (file.length() == 0) {
-        return;
-    }
-    MemoryMapped lookupDB(file, MemoryMapped::WholeFile, MemoryMapped::SequentialScan);
-    char *data = (char *) lookupDB.getData();
-    char *end = data + lookupDB.mappedSize();
-    const char *entry[255];
-    unsigned int maxSet = 0;
-    while (data < end && *data != '\0') {
-        const size_t columns = Util::getWordsOfLine(data, entry, 255);
-        if (columns < 3) {
-            Debug(Debug::WARNING) << "Not enough columns in lookup file " << file << "\n";
-            continue;
-        }
-        unsigned int complexId = Util::fast_atoi<int>(entry[2]);
-        if (complexId > maxSet) {
-            maxSet = complexId;
-        }
-        data = Util::skipLine(data);
-    }
-
-    data = (char *) lookupDB.getData();
-    end = data + lookupDB.mappedSize();
-    std::vector<bool> isVistedSet(maxSet + 1, false);
-
-    while (data < end && *data != '\0') {
-        const size_t columns = Util::getWordsOfLine(data, entry, 255);
-        if (columns < 3) {
-            Debug(Debug::WARNING) << "Not enough columns in lookup file " << file << "\n";
-            continue;
-        }
-        unsigned int chainKey = Util::fast_atoi<int>(entry[0]);
-        unsigned int chainDbId = dbr->sequenceReader->getId(chainKey);
-        if (chainDbId != NOT_AVAILABLE_CHAIN_KEY) {
-            size_t complexId = Util::fast_atoi<int>(entry[2]);
-            chainKeyToComplexIdLookup.emplace(chainKey, complexId);
-            std::string chainName(entry[1], (entry[2] - entry[1]) - 1);
-            size_t lastUnderscoreIndex = chainName.find_last_of('_');
-            std::string complexName = chainName.substr(0, lastUnderscoreIndex);
-            chainName = chainName.substr(lastUnderscoreIndex + 1, chainName.size()); // 7soy_1.pdb_A -> A
-            chainKeyToChainNameMap.emplace(chainKey, chainName);
-            if (isVistedSet[complexId] == 0){
-                complexIdToChainKeysLookup.emplace(complexId, std::vector<unsigned int>());
-                complexIdVec.emplace_back(complexId);
-                isVistedSet[complexId] = 1;
-            }
-            complexIdToChainKeysLookup.at(complexId).emplace_back(chainKey);
-        }
-        data = Util::skipLine(data);
-    }
-    lookupDB.close();
-}
-
 int scoremultimer(int argc, const char **argv, const Command &command) {
     LocalParameters &par = LocalParameters::getLocalInstance();
     par.parseParameters(argc, argv, command, true, 0, MMseqsParameter::COMMAND_ALIGN);
@@ -1528,21 +1470,16 @@ int scoremultimer(int argc, const char **argv, const Command &command) {
     std::vector<unsigned int> dbComplexIndices;
     chainKeyToComplexId_t qChainKeyToComplexIdMap, dbChainKeyToComplexIdMap;
     complexIdToChainKeys_t dbComplexIdToChainKeysMap, qComplexIdToChainKeysMap;
-    chainKeyToChainName_t qChainKeyToChainNameMap, dbChainKeyToChainNameMap;
     std::string qLookupFile = par.db1 + ".lookup";
     std::string dbLookupFile = needSrc ? par.db2 + "_seq.lookup" : par.db2 + ".lookup";
-    getlookupInfo(q3DiDbr, qLookupFile, qChainKeyToComplexIdMap, qComplexIdToChainKeysMap, qComplexIndices, qChainKeyToChainNameMap);
+    getKeyToIdMapIdToKeysMapIdVec(q3DiDbr, qLookupFile, qChainKeyToComplexIdMap, qComplexIdToChainKeysMap, qComplexIndices);
     if (sameDB) {
         dbChainKeyToComplexIdMap = qChainKeyToComplexIdMap;
         dbComplexIdToChainKeysMap = qComplexIdToChainKeysMap;
         dbComplexIndices = qComplexIndices;
-        dbChainKeyToChainNameMap = qChainKeyToChainNameMap;
     } else {
-        getlookupInfo(t3DiDbr, dbLookupFile, dbChainKeyToComplexIdMap, dbComplexIdToChainKeysMap, dbComplexIndices, dbChainKeyToChainNameMap);
+        getKeyToIdMapIdToKeysMapIdVec(t3DiDbr, dbLookupFile, dbChainKeyToComplexIdMap, dbComplexIdToChainKeysMap, dbComplexIndices);
     }
-    // seems not used
-    // qChainKeyToChainNameMap.clear();
-    // dbChainKeyToChainNameMap.clear();
     // a slot is the position of a target complex in the lookup order
     unsigned int maxDbChainKey = 0;
     for (chainKeyToComplexId_t::const_iterator it = dbChainKeyToComplexIdMap.begin(); it != dbChainKeyToComplexIdMap.end(); ++it) {
@@ -1595,6 +1532,7 @@ int scoremultimer(int argc, const char **argv, const Command &command) {
                 for (size_t qChainKeyIdx = 0; qChainKeyIdx < qChainKeys.size(); qChainKeyIdx++) {
                     resultWriter.writeData("", 0, qChainKeys[qChainKeyIdx], thread_idx);
                 }
+                progress.updateProgress();
                 continue;
             }
             ComplexFilter filter(qChainKeys, q3DiDbr, qCaDbr, par, thread_idx);
