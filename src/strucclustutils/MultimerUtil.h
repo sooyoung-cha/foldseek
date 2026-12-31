@@ -24,27 +24,25 @@ typedef std::vector<unsigned int> cluster_t;
 typedef std::string resultToWrite_t;
 typedef std::string chainName_t;
 typedef std::pair<unsigned int, resultToWrite_t> resultToWriteWithKey_t;
-typedef std::map<unsigned int, chainName_t> chainKeyToChainName_t;
-typedef std::pair<unsigned int, unsigned int> chainToResidue;
 
 // One chain-to-chain alignment of a complex pair. Coordinates are not copied: they are read through
 // qPool/dbPool and the matched residues. The output columns are parsed again from line.
 struct ChainToChainAln {
     // alignment record in the alignment database
-    const char *line;
+    const char *line = nullptr;
     // the (qPos, dbPos, length) triples of consecutive matches are matchRuns[runPool][runStart, runStart + runCount)
-    size_t runStart;
-    unsigned int runCount;
-    unsigned int runPool;
-    unsigned int qChainKey;
-    unsigned int dbChainKey;
-    unsigned int qPool;
-    unsigned int dbPool;
-    unsigned int matches;
-    unsigned int label;
-    float tmScore;
+    size_t runStart = 0;
+    unsigned int runCount = 0;
+    unsigned int runPool = 0;
+    unsigned int qChainKey = 0;
+    unsigned int dbChainKey = 0;
+    unsigned int qPool = 0;
+    unsigned int dbPool = 0;
+    unsigned int matches = 0;
+    unsigned int label = 0;
+    float tmScore = 0.0f;
     // rotation (row by row) and translation
-    double superposition[SIZE_OF_SUPERPOSITION_VECTOR];
+    double superposition[SIZE_OF_SUPERPOSITION_VECTOR] = {};
 
     float getDistance(const ChainToChainAln &o) const {
         float dist = 0;
@@ -62,16 +60,6 @@ struct ScoreComplexResult {
     unsigned int assId;
     resultToWrite_t resultToWrite;
 };
-
-//static bool compareComplexResult(const ScoreComplexResult &first, const ScoreComplexResult &second) {
-//    if (first.assId < second.assId) {
-//        return true;
-//    }
-//    if (first.assId > second.assId) {
-//        return false;
-//    }
-//    return false;
-//}
 
 static bool compareComplexResultByQuery(const ScoreComplexResult &first, const ScoreComplexResult &second) {
     if (first.queryComplexId < second.queryComplexId) {
@@ -91,7 +79,7 @@ static bool compareComplexResultByQuery(const ScoreComplexResult &first, const S
 
 struct ComplexDataHandler {
     ComplexDataHandler(bool isValid): assId(UINT_MAX), qTmScore(0.0f), tTmScore(0.0f), qComplexCov(0.0f), tComplexCov(0.0f), isValid(isValid) {}
-    ComplexDataHandler(unsigned int assId, double qTmScore, double tTmScore, std::string &uString, std::string &tString, double qComplexCov, double tComplexCov, std::string &qChainTms, std::string &tChainTms, std::string &interfaceLddtScore, bool isValid)
+    ComplexDataHandler(unsigned int assId, double qTmScore, double tTmScore, const std::string &uString, const std::string &tString, double qComplexCov, double tComplexCov, const std::string &qChainTms, const std::string &tChainTms, const std::string &interfaceLddtScore, bool isValid)
             : assId(assId), qTmScore(qTmScore), tTmScore(tTmScore), uString(uString), tString(tString), qComplexCov(qComplexCov), tComplexCov(tComplexCov), qChainTms(qChainTms), tChainTms(tChainTms), interfaceLddtScore(interfaceLddtScore), isValid(isValid) {}
     unsigned int assId;
     double qTmScore;
@@ -141,6 +129,7 @@ static void getKeyToIdMapIdToKeysMapIdVec(
         const size_t columns = Util::getWordsOfLine(data, entry, 255);
         if (columns < 3) {
             Debug(Debug::WARNING) << "Not enough columns in lookup file " << file << "\n";
+            data = Util::skipLine(data);
             continue;
         }
         unsigned int complexId = Util::fast_atoi<int>(entry[2]);
@@ -157,6 +146,7 @@ static void getKeyToIdMapIdToKeysMapIdVec(
         const size_t columns = Util::getWordsOfLine(data, entry, 255);
         if (columns < 3) {
             Debug(Debug::WARNING) << "Not enough columns in lookup file " << file << "\n";
+            data = Util::skipLine(data);
             continue;
         }
         auto chainKey = Util::fast_atoi<int>(entry[0]);
@@ -178,72 +168,44 @@ static void getKeyToIdMapIdToKeysMapIdVec(
 
 static ComplexDataHandler parseScoreComplexResult(const char *data, Matcher::result_t &res) {
     const char *entry[255];
-    size_t columns = Util::getWordsOfLine(data, entry, 255);
-    if (columns==21){
-        char key[255];
-        ptrdiff_t keySize =  (entry[1] - data);
-        strncpy(key, data, keySize);
-        key[keySize] = '\0';
-        auto dbKey = Util::fast_atoi<unsigned int>(key);
-        int score = Util::fast_atoi<int>(entry[1]);
-        float seqId = strtof(entry[2],NULL);
-        double eval = strtod(entry[3],NULL);
-        int qStartPos =  Util::fast_atoi<int>(entry[4]);
-        int qEndPos = Util::fast_atoi<int>(entry[5]);
-        int qLen = Util::fast_atoi<int>(entry[6]);
-        int dbStartPos = Util::fast_atoi<int>(entry[7]);
-        int dbEndPos = Util::fast_atoi<int>(entry[8]);
-        int dbLen = Util::fast_atoi<int>(entry[9]);
-        auto backtrace = std::string(entry[10], entry[11] - entry[10]);
-        float qCov = SmithWaterman::computeCov(qStartPos==-1 ? 0 : qStartPos, qEndPos, qLen);
-        float dbCov = SmithWaterman::computeCov(dbStartPos==-1 ? 0 : dbStartPos, dbEndPos, dbLen);
-        size_t alnLength = Matcher::computeAlnLength(qStartPos==-1 ? 0 : qStartPos, qEndPos, dbStartPos==-1 ? 0 : dbStartPos, dbEndPos);
-        double qTmScore = strtod(entry[11], NULL);
-        double tTmScore = strtod(entry[12], NULL);
-        std::string uString = std::string(entry[13], entry[14] - entry[13]-1);
-        std::string tString = std::string(entry[14], entry[15] - entry[14]-1);
-        double qComplexCov = strtod(entry[15], NULL);
-        double tComplexCov = strtod(entry[16], NULL);
-        std::string qChainTms = std::string(entry[17], entry[18] - entry[17]-1);
-        std::string tChainTms = std::string(entry[18], entry[19] - entry[18]-1);
-        std::string interfaceLddtScore = std::string(entry[19], entry[20] - entry[19]-1);
-        auto assId = Util::fast_atoi<unsigned int>(entry[20]);
-        res = Matcher::result_t(dbKey, score, qCov, dbCov, seqId, eval, alnLength, qStartPos, qEndPos, qLen, dbStartPos, dbEndPos, dbLen, -1, -1, -1, -1, backtrace);
-        return {assId, qTmScore, tTmScore, uString, tString, qComplexCov, tComplexCov, qChainTms, tChainTms, interfaceLddtScore, true};
-    } else if(columns == 16) {
-        char key[255];
-        ptrdiff_t keySize =  (entry[1] - data);
-        strncpy(key, data, keySize);
-        key[keySize] = '\0';
-        auto dbKey = Util::fast_atoi<unsigned int>(key);
-        int score = Util::fast_atoi<int>(entry[1]);
-        float seqId = strtof(entry[2],NULL);
-        double eval = strtod(entry[3],NULL);
-        int qStartPos =  Util::fast_atoi<int>(entry[4]);
-        int qEndPos = Util::fast_atoi<int>(entry[5]);
-        int qLen = Util::fast_atoi<int>(entry[6]);
-        int dbStartPos = Util::fast_atoi<int>(entry[7]);
-        int dbEndPos = Util::fast_atoi<int>(entry[8]);
-        int dbLen = Util::fast_atoi<int>(entry[9]);
-        auto backtrace = std::string(entry[10], entry[11] - entry[10]);
-        float qCov = SmithWaterman::computeCov(qStartPos==-1 ? 0 : qStartPos, qEndPos, qLen);
-        float dbCov = SmithWaterman::computeCov(dbStartPos==-1 ? 0 : dbStartPos, dbEndPos, dbLen);
-        size_t alnLength = Matcher::computeAlnLength(qStartPos==-1 ? 0 : qStartPos, qEndPos, dbStartPos==-1 ? 0 : dbStartPos, dbEndPos);
-        double qTmScore = strtod(entry[11], NULL);
-        double tTmScore = strtod(entry[12], NULL);
-        std::string uString = std::string(entry[13], entry[14] - entry[13]-1);
-        std::string tString = std::string(entry[14], entry[15] - entry[14]-1);
-        double qComplexCov = 0;
-        double tComplexCov = 0;
-        std::string qChainTms = "0";
-        std::string tChainTms = "0";
-        std::string interfaceLddtScore = "0";
-        auto assId = Util::fast_atoi<unsigned int>(entry[15]);
-        res = Matcher::result_t(dbKey, score, qCov, dbCov, seqId, eval, alnLength, qStartPos, qEndPos, qLen, dbStartPos, dbEndPos, dbLen, -1, -1, -1, -1, backtrace);
-        return {assId, qTmScore, tTmScore, uString, tString, qComplexCov, tComplexCov, qChainTms, tChainTms, interfaceLddtScore, true};
-    } else {
+    const size_t columns = Util::getWordsOfLine(data, entry, 255);
+    if (columns != 21 && columns != 16) {
         return {false};
     }
+    char key[255];
+    const ptrdiff_t keySize = entry[1] - data;
+    strncpy(key, data, keySize);
+    key[keySize] = '\0';
+    const auto dbKey = Util::fast_atoi<unsigned int>(key);
+    const int score = Util::fast_atoi<int>(entry[1]);
+    const float seqId = strtof(entry[2], NULL);
+    const double eval = strtod(entry[3], NULL);
+    const int qStartPos = Util::fast_atoi<int>(entry[4]);
+    const int qEndPos = Util::fast_atoi<int>(entry[5]);
+    const int qLen = Util::fast_atoi<int>(entry[6]);
+    const int dbStartPos = Util::fast_atoi<int>(entry[7]);
+    const int dbEndPos = Util::fast_atoi<int>(entry[8]);
+    const int dbLen = Util::fast_atoi<int>(entry[9]);
+    const std::string backtrace(entry[10], entry[11] - entry[10]);
+    const float qCov = SmithWaterman::computeCov(qStartPos == -1 ? 0 : qStartPos, qEndPos, qLen);
+    const float dbCov = SmithWaterman::computeCov(dbStartPos == -1 ? 0 : dbStartPos, dbEndPos, dbLen);
+    const size_t alnLength = Matcher::computeAlnLength(qStartPos == -1 ? 0 : qStartPos, qEndPos, dbStartPos == -1 ? 0 : dbStartPos, dbEndPos);
+    const double qTmScore = strtod(entry[11], NULL);
+    const double tTmScore = strtod(entry[12], NULL);
+    const std::string uString(entry[13], entry[14] - entry[13] - 1);
+    const std::string tString(entry[14], entry[15] - entry[14] - 1);
+    res = Matcher::result_t(dbKey, score, qCov, dbCov, seqId, eval, alnLength, qStartPos, qEndPos, qLen, dbStartPos, dbEndPos, dbLen, -1, -1, -1, -1, backtrace);
+    if (columns == 16) {
+        const auto assId = Util::fast_atoi<unsigned int>(entry[15]);
+        return {assId, qTmScore, tTmScore, uString, tString, 0.0, 0.0, "0", "0", "0", true};
+    }
+    const double qComplexCov = strtod(entry[15], NULL);
+    const double tComplexCov = strtod(entry[16], NULL);
+    const std::string qChainTms(entry[17], entry[18] - entry[17] - 1);
+    const std::string tChainTms(entry[18], entry[19] - entry[18] - 1);
+    const std::string interfaceLddtScore(entry[19], entry[20] - entry[19] - 1);
+    const auto assId = Util::fast_atoi<unsigned int>(entry[20]);
+    return {assId, qTmScore, tTmScore, uString, tString, qComplexCov, tComplexCov, qChainTms, tChainTms, interfaceLddtScore, true};
 }
 
 static const unsigned char IFACE_HIT  = 1;
